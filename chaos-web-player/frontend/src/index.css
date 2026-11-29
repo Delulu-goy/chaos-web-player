@@ -126,6 +126,12 @@
   .cover-fade-in {
     animation: cover-fade-in 300ms ease-out;
   }
+
+  /* Popup "about": comparsa in dissolvenza, stessa struttura della
+     cover-fade-in (il keyframe dichiara solo il valore iniziale). */
+  .about-fade-in {
+    animation: about-fade-in 200ms ease-out;
+  }
 }
 
 @keyframes spin-slow {
@@ -138,6 +144,12 @@
 }
 
 @keyframes cover-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes about-fade-in {
   from {
     opacity: 0;
   }
@@ -158,6 +170,11 @@
     transition: none;
   }
   .cover-fade-in {
+    animation: none;
+  }
+
+  /* Niente dissolvenza sul popup "about". */
+  .about-fade-in {
     animation: none;
   }
 }

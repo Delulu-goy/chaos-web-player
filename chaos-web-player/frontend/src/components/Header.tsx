@@ -13,6 +13,9 @@
 //
 // Il padding con safe-area-inset-top resta solo sulla riga 1: applicarlo
 // all'header intero spingerebbe anche la riga 2 sotto il notch di iOS.
+//
+// Il logo è cliccabile (prop `onLogoClick`): apre il popup "about" che
+// copre tutto sotto l'header. Senza la prop resta un'immagine decorativa.
 
 import { useNavigate } from "react-router-dom";
 import LogoMark from "./LogoMark";
@@ -20,9 +23,15 @@ import { useAuthStore } from "../store/authStore";
 
 interface HeaderProps {
   className?: string;
+  /**
+   * Se passata, il logo diventa un bottone che apre il popup "about".
+   * Se omessa, il logo resta decorativo (stato di default: l'header
+   * è usato anche fuori dal contesto protetto).
+   */
+  onLogoClick?: () => void;
 }
 
-export default function Header({ className = "" }: HeaderProps) {
+export default function Header({ className = "", onLogoClick }: HeaderProps) {
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
@@ -42,7 +51,18 @@ export default function Header({ className = "" }: HeaderProps) {
       {/* Riga 1 — logo e nome a sinistra, "ON AIR" e pallino a destra. */}
       <div className="flex items-center justify-between gap-3 px-4 pb-3 pt-[calc(env(safe-area-inset-top,0px)+1rem)] sm:px-6">
         <div className="flex shrink-0 items-center gap-3">
-          <LogoMark size={36} />
+          {onLogoClick ? (
+            <button
+              type="button"
+              onClick={onLogoClick}
+              aria-label="Informazioni su Chaos Radio"
+              className="shrink-0 transition-opacity hover:opacity-70 focus:outline-none focus-visible:opacity-70"
+            >
+              <LogoMark size={36} />
+            </button>
+          ) : (
+            <LogoMark size={36} />
+          )}
           <span className="text-lg font-bold tracking-tight sm:text-xl">
             CHAOS RADIO
           </span>
