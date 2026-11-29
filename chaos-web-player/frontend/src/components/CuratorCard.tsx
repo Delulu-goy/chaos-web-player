@@ -47,13 +47,13 @@ export default function CuratorCard({ curator }: CuratorCardProps) {
 
   return (
     <div className="border-t border-white/10 pt-6">
-      <div className="flex items-center gap-2 border-b border-white/10 pb-4 text-sm text-white/40">
+      <div className="flex items-center gap-2 text-sm text-white/40">
         {/* Icona "persona": nel design è quella della tab Preferiti. */}
         <User size={16} className="shrink-0 text-white/60" aria-hidden="true" />
         GUEST CURATOR
       </div>
 
-      <div className="mt-4 flex items-center gap-4">
+      <div className="mt-4 flex items-start gap-4">
         {/* Avatar */}
         <div className="h-14 w-14 shrink-0 overflow-hidden rounded-full bg-neutral-800">
           {curator.avatar ? (
@@ -68,8 +68,11 @@ export default function CuratorCard({ curator }: CuratorCardProps) {
         {/* Name + role */}
         <div className="min-w-0 flex-1">
           <p className="truncate text-lg">{curator.name}</p>
+          {/* Divisore sotto il nome: stessi spazi di quello sopra
+              (24px sopra la linea, 24px sotto). */}
+          <div className="mt-6 border-t border-white/10" />
           {curator.role && (
-            <p className="truncate text-sm text-white/60">{curator.role}</p>
+            <p className="mt-6 truncate text-sm text-white/60">{curator.role}</p>
           )}
         </div>
 

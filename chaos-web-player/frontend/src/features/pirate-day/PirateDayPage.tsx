@@ -138,13 +138,12 @@ export default function PirateDayPage() {
         hasNotifications={unread > 0}
       >
         <h1 className="text-2xl">PIRATE DAY</h1>
-        <div className="mt-8">
-          <EmptyState
-            variant="info"
-            title="Nessuna playlist attiva"
-            message="Torna più tardi: al momento Pirate Day non è in onda."
-          />
-        </div>
+        {/* Nessuna icona, nessun titolo: solo il testo di presentazione. */}
+        <p className="mt-6 text-justify text-[13px] leading-[0.95rem] text-white/80">
+          Every week, the radio keys are handed over to different curators to
+          share a selection of tracks that shaped their story and vision, for
+          24 hours only. Open call for contributions—submit your proposal
+        </p>
       </AppShell>
     );
   }
