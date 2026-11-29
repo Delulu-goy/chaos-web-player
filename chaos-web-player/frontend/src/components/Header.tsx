@@ -62,14 +62,21 @@ export default function Header({ className = "" }: HeaderProps) {
         </div>
       </div>
 
-      {/* Riga 2 — filetto grigio + sessione: username a sinistra, logout a destra. */}
+      {/* Riga 2 — filetto grigio + sessione: username a sinistra, logout a destra.
+
+          Il grigio del testo è campionato dal mock di riferimento: i pixel
+          più chiari del "logged as" arrivano a #6D6D6D, il 99° percentile a
+          #5A5A5A → il tono del testo sta intorno a #626262. Su fondo
+          #0d0d0d (il nero dell'header) la stessa resa si ottiene con il
+          bianco al 35%: il 40% (che dava #6E6E6E) era più chiaro del
+          mock, al vertice della scala. */}
       {username && (
-        <div className="flex items-center justify-between gap-3 border-t border-white/10 px-4 py-2 text-xs text-white/40 sm:px-6">
+        <div className="flex items-center justify-between gap-3 border-t border-white/10 px-4 py-2 text-xs text-white/35 sm:px-6">
           <span className="min-w-0 flex-1 truncate">logged as {username}</span>
           <button
             type="button"
             onClick={handleLogout}
-            className="shrink-0 underline underline-offset-2 text-white/40 transition-colors hover:text-white/80 focus:outline-none focus-visible:text-white"
+            className="shrink-0 underline underline-offset-2 text-white/35 transition-colors hover:text-white/80 focus:outline-none focus-visible:text-white"
           >
             logout
           </button>
