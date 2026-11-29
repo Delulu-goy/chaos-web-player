@@ -1,6 +1,11 @@
 // Chaos Radio — NotificationItem
 // Riga di una notifica: data e ora, pallino letto/non-letto, titolo e body.
 //
+// Il titolo si mostra SOLO per le notifiche custom: nelle automatiche
+// (`NEW_TRACKS`, `PIRATE_DAY`) è ridondante, perché il body lo contiene
+// già ("3 nuovi brani in Show List: …", "Pirate Day #25 is on the air").
+// Per queste resta quindi solo la riga data + chip e il body.
+//
 // La notifica NON è cliccabile: lo stato "letto" dipende solo dalla
 // visita alla pagina notifiche (vedi `markAllRead` nello store).
 
@@ -25,6 +30,9 @@ interface NotificationItemProps {
 export default function NotificationItem({ notification }: NotificationItemProps) {
   const { title, body, kind, createdAt, read } = notification;
   const kindLabel = KIND_LABEL[kind] ?? null;
+  // Il titolo è mostrato solo per le custom (unica intestazione): per
+  // NEW_TRACKS e PIRATE_DAY è contenuto nel body, quindi si omette.
+  const showTitle = kind === "CUSTOM" && Boolean(title);
 
   return (
     <article
@@ -52,7 +60,7 @@ export default function NotificationItem({ notification }: NotificationItemProps
         )}
       </div>
 
-      {title && (
+      {showTitle && (
         <h2
           className="mt-3 text-base"
           style={{ color: read ? "rgba(255,255,255,0.4)" : "#ffffff" }}
@@ -62,7 +70,7 @@ export default function NotificationItem({ notification }: NotificationItemProps
       )}
 
       <p
-        className="mt-2 text-sm leading-[0.95rem]"
+        className={`text-sm leading-[0.95rem] ${showTitle ? "mt-2" : "mt-3"}`}
         style={{ color: read ? "rgba(255,255,255,0.4)" : "rgba(255,255,255,0.7)" }}
       >
         {renderRichText(body)}

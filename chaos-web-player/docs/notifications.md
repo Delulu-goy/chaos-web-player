@@ -53,8 +53,12 @@ scaduta non ne crea una seconda.
 - `user_id = null` → **broadcast**: la notifica è visibile a tutti gli utenti
   registrati. `user_id = <id>` → **target**: visibile solo a quell'utente
   (c'è una FK verso `users.id` con `ON DELETE CASCADE`).
-- `title` è l'intestazione mostrata in grassetto sopra al testo; `body` è il
-  testo (supporta `**grassetto**`, reso in arancione).
+- `title` è l'intestazione: viene mostrata **solo per le notifiche custom**
+  (`kind = CUSTOM`), dove è l'unico titolo. Nelle automatiche (`NEW_TRACKS`,
+  `PIRATE_DAY`) è ridondante — il `body` lo contiene già ("3 nuovi brani in
+  Show List: …", "Pirate Day #25 is on the air") — quindi la UI non lo
+  disegna: restano solo la riga data/chip e il testo.
+- `body` è il testo (supporta `**grassetto**`, reso in arancione).
 - `meta` è JSON libero: dati strutturati per il frontend (elenco brani,
   edizione, slug…). Non è interpretato dal backend.
 - `dedupe_key` è UNIQUE: due richieste con la stessa chiave non creano due
