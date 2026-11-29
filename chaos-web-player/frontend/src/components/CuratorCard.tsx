@@ -1,6 +1,6 @@
 // Chaos Radio — CuratorCard (profilo del curatore in Pirate Day)
 
-import { Music, PlayCircle, Cloud, Camera } from "lucide-react";
+import { Music, PlayCircle, Cloud, Camera, User } from "lucide-react";
 import type { Curator, CuratorLinks } from "../types/api";
 
 // lucide-react non include icone brand (Spotify/YT/IG):
@@ -47,8 +47,9 @@ export default function CuratorCard({ curator }: CuratorCardProps) {
 
   return (
     <div className="border-t border-white/10 pt-6">
-      <div className="flex items-center gap-2 text-sm text-white/40">
-        <span className="inline-block h-3 w-3 rounded-full bg-white/60" />
+      <div className="flex items-center gap-2 border-b border-white/10 pb-4 text-sm text-white/40">
+        {/* Icona "persona": nel design è quella della tab Preferiti. */}
+        <User size={16} className="shrink-0 text-white/60" aria-hidden="true" />
         GUEST CURATOR
       </div>
 

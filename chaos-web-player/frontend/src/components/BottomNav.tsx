@@ -5,7 +5,7 @@ import {
   Play,
   Menu,
   Skull,
-  User as User,
+  Heart,
   Bell,
   type LucideIcon,
 } from "lucide-react";
@@ -16,7 +16,7 @@ const NAV_ITEMS: { key: TabKey; label: string; icon: LucideIcon }[] = [
   { key: "player", label: "Player", icon: Play },
   { key: "playlist", label: "Playlist", icon: Menu },
   { key: "pirate-day", label: "Pirate Day", icon: Skull },
-  { key: "favorites", label: "Preferiti", icon: User },
+  { key: "favorites", label: "Preferiti", icon: Heart },
   { key: "notifications", label: "Notifiche", icon: Bell },
 ];
 
@@ -54,7 +54,9 @@ export default function BottomNav({
             <Icon
               size={24}
               fill={
-                key === "player" && isActive ? "#FF5A1F" : "none"
+                isActive && (key === "player" || key === "favorites")
+                  ? "#FF5A1F"
+                  : "none"
               }
             />
             {showBadge && (
