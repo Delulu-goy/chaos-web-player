@@ -171,14 +171,14 @@ export default function PirateDayPage() {
       hasNotifications={unread > 0}
     >
       {/* Header: titolo + countdown + barra */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-        <h1 className="text-2xl">{data.title}</h1>
-        <div className="flex shrink-0 items-center gap-3 sm:flex-col sm:items-end sm:gap-1">
+      <div className="flex flex-row items-center justify-between gap-3 sm:gap-6">
+        <h1 className="min-w-0 truncate text-2xl">{data.title}</h1>
+        <div className="flex shrink-0 flex-col items-end gap-1">
           {countdown && (
             <span className="font-mono text-sm text-white/60">{countdown}</span>
           )}
           <div
-            className="h-1.5 w-32 overflow-hidden rounded-full bg-white/15 sm:w-40"
+            className="h-1.5 w-24 overflow-hidden rounded-full bg-white/15 sm:w-40"
             role="progressbar"
             aria-valuenow={Math.round((1 - progress) * 100)}
             aria-valuemin={0}
