@@ -8,7 +8,10 @@
   #root {
     height: 100%;
     margin: 0;
-    background-color: #000000;
+    /* #141516 = chaos.surface: il fondo della pagina è lo stesso del corpo
+       delle tab, così la colonna centrata (su iPad/desktop il gutter è
+       largo) non contrasta con un nero diverso dal contenuto. */
+    background-color: #141516;
     color: #ffffff;
     font-family: "Source Code Pro", ui-monospace, SFMono-Regular, Menlo, Monaco,
       Consolas, monospace;
@@ -21,20 +24,17 @@
     box-sizing: border-box;
   }
 
-  /* Scrollbar dark per matchare il tema */
-  ::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
+  /* Scrollbar invisibile: il contenuto scrolla senza barra visibile.
+     Firefox → scrollbar-width, WebKit/Blink → pseudo-element nascosto.
+     Lo scroll resta attivo (touch, rotella, tastiera): cambia solo la
+     rappresentazione. */
+  * {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
   }
-  ::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  ::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.15);
-    border-radius: 3px;
-  }
-  ::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.3);
+
+  *::-webkit-scrollbar {
+    display: none;
   }
 
   /* Tap highlight rimosso per mobile */

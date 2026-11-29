@@ -16,7 +16,8 @@ export default defineConfig({
         short_name: "Chaos",
         description: "Web player Chaos Radio",
         theme_color: "#FF5A1F",
-        background_color: "#000000",
+        // #141516 = chaos.surface: splash coerente con il fondo dell'app.
+        background_color: "#141516",
         display: "standalone",
         orientation: "portrait",
         start_url: "/player",
