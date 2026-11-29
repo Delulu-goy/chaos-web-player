@@ -132,6 +132,103 @@
   .about-fade-in {
     animation: about-fade-in 200ms ease-out;
   }
+
+  /* ── Glitch (popup "about") ──────────────────────────────────────────
+     Trattamento "segnale rotto": copie rosso/ciano sovrapposte al testo
+     o al logo (mix-blend-mode: screen) con fette (clip-path) che
+     saltano di tanto in tanto.
+
+     - .glitch-text → testo breve: copie vere dentro l'elemento (non
+       pseudo-elementi, così non finiscono nel nome accessibile).
+     - .glitch-img  → logo: tre immagini sovrapposte.
+     - .glitch-slice → scarto orizzontale di 1-3px sui paragrafi: qui le
+       copie non funzionerebbero, il wrapping del testo multi-riga non
+       è garantito identico.
+     - .glitch-scanlines / .glitch-noise → overlay a tutto schermo. */
+  .glitch-text {
+    position: relative;
+    display: inline-block;
+  }
+  .glitch-text__r,
+  .glitch-text__c {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    mix-blend-mode: screen;
+  }
+  .glitch-text__r {
+    color: #ff004d;
+    animation: glitch-top 3.1s infinite steps(1, end);
+  }
+  .glitch-text__c {
+    color: #00e5ff;
+    animation: glitch-bot 2.6s infinite steps(1, end);
+  }
+
+  .glitch-img {
+    position: relative;
+    display: inline-block;
+    /* line-height 0: l'immagine inline aggiungerebbe la spaziatura della
+       baseline sotto il logo e i layer RGB non si sovrapporrebbero bene */
+    line-height: 0;
+  }
+  /* I layer RGB sono wrapper: il glitch sta sul wrapper (clip + offset)
+     mentre l'immagine dentro ruota come la base. Se il glitch fosse
+     sull'immagine stessa, `animate-spin-slow` (layer utilities) batterebbe
+     l'animazione glitch (layer components): in cascade layer l'ultimo
+     layer vince sempre, indipendentemente dalla specificità. */
+  .glitch-img__r,
+  .glitch-img__c {
+    position: absolute;
+    inset: 0;
+    mix-blend-mode: screen;
+    pointer-events: none;
+  }
+  /* Il logo è arancione: le copie vanno virate verso ciano e magenta per
+     fare lo split RGB (su un'immagine `color` non serve, serve un
+     filtro). */
+  .glitch-img__r {
+    filter: hue-rotate(150deg) saturate(3) brightness(1.2);
+    animation: glitch-img-r 3.4s infinite steps(1, end);
+  }
+  .glitch-img__c {
+    filter: hue-rotate(-70deg) saturate(3) brightness(1.2);
+    animation: glitch-img-c 2.9s infinite steps(1, end);
+  }
+
+  .glitch-slice {
+    animation: glitch-jitter 5.5s infinite steps(1, end);
+  }
+
+  .glitch-scanlines {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    /* 30% di nero su metà righe scuriva troppo il logo (un'area piena
+       e colorata): 18% mantiene le scanline visibili senza spegnere
+       l'arancione. */
+    background: repeating-linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0) 0 2px,
+      rgba(0, 0, 0, 0.18) 2px 4px
+    );
+    animation: glitch-scan 5s linear infinite;
+  }
+
+  .glitch-noise {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.05;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/></filter><rect width='160' height='160' filter='url(%23n)'/></svg>");
+    background-size: 160px 160px;
+    animation: glitch-noise 0.6s steps(3) infinite;
+  }
+
+  /* Uscita dal popup: lo schermo si "spegne" con uno strappo RGB. */
+  .glitch-out {
+    animation: glitch-out 300ms steps(3, end) forwards;
+  }
 }
 
 @keyframes spin-slow {
@@ -155,6 +252,185 @@
   }
 }
 
+/* Fette rosso/ciano sul testo: la copia viene "tagliata" a bande e
+   spostata di pochi pixel per qualche frame. */
+@keyframes glitch-top {
+  0%,
+  100% {
+    clip-path: inset(0 0 100% 0);
+    transform: translate(0);
+  }
+  8% {
+    clip-path: inset(12% 0 68% 0);
+    transform: translate(-4px, -2px);
+  }
+  10% {
+    clip-path: inset(48% 0 32% 0);
+    transform: translate(4px, 1px);
+  }
+  12% {
+    clip-path: inset(0 0 100% 0);
+    transform: translate(0);
+  }
+  46% {
+    clip-path: inset(70% 0 10% 0);
+    transform: translate(-3px, 0);
+  }
+  48% {
+    clip-path: inset(0 0 100% 0);
+    transform: translate(0);
+  }
+}
+
+@keyframes glitch-bot {
+  0%,
+  100% {
+    clip-path: inset(100% 0 0 0);
+    transform: translate(0);
+  }
+  6% {
+    clip-path: inset(58% 0 22% 0);
+    transform: translate(5px, 1px);
+  }
+  9% {
+    clip-path: inset(30% 0 52% 0);
+    transform: translate(-5px, -1px);
+  }
+  11% {
+    clip-path: inset(100% 0 0 0);
+    transform: translate(0);
+  }
+  52% {
+    clip-path: inset(12% 0 70% 0);
+    transform: translate(4px, 0);
+  }
+  54% {
+    clip-path: inset(100% 0 0 0);
+    transform: translate(0);
+  }
+}
+
+@keyframes glitch-img-r {
+  0%,
+  100% {
+    clip-path: inset(0 0 100% 0);
+    transform: translate(0);
+  }
+  7% {
+    clip-path: inset(18% 0 62% 0);
+    transform: translate(-5px, -2px);
+  }
+  9% {
+    clip-path: inset(58% 0 22% 0);
+    transform: translate(5px, 1px);
+  }
+  11% {
+    clip-path: inset(0 0 100% 0);
+    transform: translate(0);
+  }
+  44% {
+    clip-path: inset(74% 0 6% 0);
+    transform: translate(-4px, 0);
+  }
+  46% {
+    clip-path: inset(0 0 100% 0);
+    transform: translate(0);
+  }
+}
+
+@keyframes glitch-img-c {
+  0%,
+  100% {
+    clip-path: inset(100% 0 0 0);
+    transform: translate(0);
+  }
+  5% {
+    clip-path: inset(64% 0 18% 0);
+    transform: translate(5px, 2px);
+  }
+  8% {
+    clip-path: inset(24% 0 56% 0);
+    transform: translate(-5px, -1px);
+  }
+  10% {
+    clip-path: inset(100% 0 0 0);
+    transform: translate(0);
+  }
+  40% {
+    clip-path: inset(8% 0 76% 0);
+    transform: translate(4px, 0);
+  }
+  42% {
+    clip-path: inset(100% 0 0 0);
+    transform: translate(0);
+  }
+}
+
+/* Scarto orizzontale: il blocco di testo scatta di 1-3px e torna. */
+@keyframes glitch-jitter {
+  0%,
+  88%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  89% {
+    transform: translate3d(-3px, 1px, 0);
+  }
+  90% {
+    transform: translate3d(4px, -2px, 0);
+  }
+  91% {
+    transform: translate3d(-2px, 2px, 0);
+  }
+  92% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes glitch-scan {
+  to {
+    transform: translateY(4px);
+  }
+}
+
+@keyframes glitch-noise {
+  0% {
+    background-position: 0 0;
+  }
+  33% {
+    background-position: -37px 21px;
+  }
+  66% {
+    background-position: 23px -41px;
+  }
+  100% {
+    background-position: 0 0;
+  }
+}
+
+@keyframes glitch-out {
+  0% {
+    opacity: 1;
+    transform: translate(0);
+    clip-path: inset(0 0 0 0);
+  }
+  40% {
+    opacity: 1;
+    transform: translate(-4px, 0);
+    clip-path: inset(0 0 0 0);
+  }
+  60% {
+    opacity: 0.85;
+    transform: translate(5px, 0);
+    clip-path: inset(12% 0 34% 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(0);
+    clip-path: inset(48% 0 48% 0);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-spin-slow {
     animation: none;
@@ -175,6 +451,23 @@
 
   /* Niente dissolvenza sul popup "about". */
   .about-fade-in {
+    animation: none;
+  }
+
+  /* Niente glitch nel popup "about": le copie RGB spariscono del tutto
+     (lasciarle ferme mostrerebbe testo rosso e ciano sovrapposti) e
+     restano solo le scanline ferme. */
+  .glitch-text__r,
+  .glitch-text__c,
+  .glitch-img__r,
+  .glitch-img__c {
+    display: none;
+  }
+  .glitch-slice,
+  .glitch-noise {
+    animation: none;
+  }
+  .glitch-out {
     animation: none;
   }
 }
