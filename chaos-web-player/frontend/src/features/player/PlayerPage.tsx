@@ -10,6 +10,7 @@ import { useEffect, useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Repeat,
+  Shuffle,
   SkipBack,
   Play,
   Pause,
@@ -60,6 +61,7 @@ export default function PlayerPage() {
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const queue = usePlayerStore((s) => s.queue);
   const queueSource = usePlayerStore((s) => s.queueSource);
+  const isShuffled = usePlayerStore((s) => s.isShuffled);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const isMuted = usePlayerStore((s) => s.isMuted);
   const progress = usePlayerStore((s) => s.progress);
@@ -167,6 +169,14 @@ export default function PlayerPage() {
   // preferitabili (invariante I3).
   const showFavorite = queueSource !== "pirate-day";
 
+  // Shuffle della coda: il brano in play resta in testa, gli altri
+  // vengono mescolati. La coda effettiva è sempre "show list XOR pirate
+  // day" (invariante I5): lo shuffle permuta i brani già in coda, non
+  // unisce le due liste.
+  const handleToggleShuffle = () => {
+    usePlayerStore.getState().toggleShuffle(effectiveQueue, effectiveSource);
+  };
+
   // NB: niente setQueue() nel body del render (era un side effect durante
   // il render: in StrictMode veniva eseguito due volte e poteva
   // sovrascrivere lo stato). La coda viene impostata in loadTracks().
@@ -209,6 +219,9 @@ export default function PlayerPage() {
         nextTrack={nextTrack}
         queue={effectiveQueue}
         showFavorite={showFavorite}
+        isShuffled={isShuffled}
+        canShuffle={effectiveQueue.length > 1}
+        onToggleShuffle={handleToggleShuffle}
         isPlaying={isPlaying}
         isMuted={isMuted}
         progress={progress}
@@ -243,6 +256,11 @@ interface PlayerViewProps {
   queue: Track[];
   /** False quando la coda è quella del pirate day: niente cuore preferiti. */
   showFavorite: boolean;
+  /** Modalità shuffle attiva (icona accesa). */
+  isShuffled: boolean;
+  /** Lo shuffle è utilizzabile (serve almeno un brano oltre a quello in play). */
+  canShuffle: boolean;
+  onToggleShuffle: () => void;
   isPlaying: boolean;
   isMuted: boolean;
   progress: number;
@@ -264,6 +282,9 @@ function PlayerView({
   nextTrack,
   queue,
   showFavorite,
+  isShuffled,
+  canShuffle,
+  onToggleShuffle,
   isPlaying,
   isMuted,
   progress,
@@ -361,13 +382,28 @@ function PlayerView({
         >
           <SkipForward size={26} />
         </button>
-        <button
-          aria-label="Ripeti (placeholder)"
-          className="text-white/40"
-          disabled
-        >
-          <Repeat size={22} />
-        </button>
+        <div className="flex items-center gap-4">
+          <button
+            aria-label={isShuffled ? "Shuffle attivo" : "Shuffle"}
+            aria-pressed={isShuffled}
+            onClick={onToggleShuffle}
+            disabled={!canShuffle}
+            className={
+              isShuffled
+                ? "text-accent"
+                : "text-white/80 transition-opacity hover:opacity-60 disabled:text-white/40 disabled:opacity-40"
+            }
+          >
+            <Shuffle size={22} />
+          </button>
+          <button
+            aria-label="Ripeti (placeholder)"
+            className="text-white/40"
+            disabled
+          >
+            <Repeat size={22} />
+          </button>
+        </div>
       </div>
 
       {/* Queue */}

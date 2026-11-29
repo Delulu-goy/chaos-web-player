@@ -98,6 +98,35 @@ Su schermo bloccato la MediaSession **è** l'interfaccia: se l'elemento audio vi
 - `isPlaying` **non** viene persistito: l'autoplay policy bloccherebbe comunque il play automatico, e riprendere a suonare senza interazione sarebbe surprising. Il brano torna caricato e in pausa.
 - Le scritture sono **throttled a 3 s** (`lib/throttledStorage.ts`): `progress` si aggiorna 4 volte al secondo e `localStorage` è sincrono. Flush automatico su `pagehide` / `visibilitychange`.
 
+### Shuffle della coda
+
+Il tasto shuffle (`PlayerPage`, accanto al placeholder "ripeti") **mescola i
+brani già in coda**: non pesca nulla dalla lista opposta, quindi la coda resta
+`show list` **XOR** `pirate day` (invariante I5) per costruzione — mescolare
+non può unire i due cataloghi.
+
+- La logica è pura e sta in `lib/shuffle.ts` (`buildShuffledQueue`,
+  `buildRestoredQueue`, `shuffleArray` Fisher-Yates, `sameOrder`), così è
+  testabile senza store né DOM.
+- **Shuffle ON**: il brano in play resta in testa (la riproduzione non si
+  interrompe e `progress` non viene azzerato), gli altri vengono permutati;
+  `shuffleBaseOrder` salva l'ordine naturale (solo gli id, per non
+  raddoppiare il peso in localStorage).
+- **Shuffle OFF**: si torna all'ordine naturale ricostruendolo dagli id
+  salvati (i brani spariti vengono saltati, quelli nuovi restano in coda).
+- In coda `show-list` i brani con `favoriteable === false` (Pirate Day,
+  invariante I3) vengono scartati prima di mescolare: difesa per code
+  persistite da versioni vecchie o bug lato server.
+- Il **"precedente"** in shuffle usa `shuffleHistory` (stack degli indici
+  visitati): torna al brano ascoltato prima, non al vicino nell'ordine
+  mescolato.
+- Sostituire la coda (tap su un brano in SHOW LIST / PIRATE DAY, `setQueue`)
+  **spegne** lo shuffle; saltare a un brano nella lista "ON QUEUE" (stessa
+  coda, stesso ordine) lo **mantiene**.
+- Lo stato è persistito (`isShuffled`, `shuffleBaseOrder`): dopo un reload la
+  coda resta mescolata. `playerStore` è a `version: 3` (la v2 è valida → la
+  coda si conserva).
+
 ## Preferiti: il flag `favoriteable`
 
 I brani del **Pirate Day** non sono preferitabili (invariante I3): il server

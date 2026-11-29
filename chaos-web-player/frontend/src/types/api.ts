@@ -37,6 +37,18 @@ export interface Track {
   favoriteable?: boolean;
 }
 
+/**
+ * Provenienza della coda del player.
+ *
+ * - "show-list"  → la coda è la show list (brani della libreria).
+ * - "pirate-day" → la coda è l'edizione Pirate Day corrente.
+ *
+ * La coda è SEMPRE una delle due (invariante I5): mai una miscela. Lo
+ * shuffle non cambia questa regola: mescola i brani già in coda, non
+ * unisce le due liste.
+ */
+export type QueueSource = "show-list" | "pirate-day";
+
 export interface ShowListResponse {
   title: string;
   items: Track[];

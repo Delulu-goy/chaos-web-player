@@ -14,13 +14,19 @@ import {
   getLocalStorage,
   memoryStorage,
 } from "../lib/throttledStorage";
-import type { Track } from "../types/api";
+import {
+  buildRestoredQueue,
+  buildShuffledQueue,
+  sameOrder,
+} from "../lib/shuffle";
+import type { QueueSource, Track } from "../types/api";
 
 const PLAYER_STORAGE_KEY = "chaos-radio-player";
 const PERSIST_THROTTLE_MS = 3000;
 
 /**
- * Provenienza della coda.
+ * Provenienza della coda (definita in types/api.ts, condivisa con
+ * lib/shuffle.ts).
  *
  * - "show-list"  → la coda è la show list (brani della libreria).
  * - "pirate-day" → la coda è l'edizione Pirate Day corrente.
@@ -29,7 +35,7 @@ const PERSIST_THROTTLE_MS = 3000;
  * PlayerPage usa questa informazione per non mostrare il cuore dei
  * preferiti quando suona un brano del Pirate Day (che non è preferitabile).
  */
-export type QueueSource = "show-list" | "pirate-day";
+export type { QueueSource };
 
 const localStorage = getLocalStorage();
 
@@ -46,6 +52,26 @@ interface PlayerState {
   /** Provenienza della coda (show list o pirate day). */
   queueSource: QueueSource;
 
+  /**
+   * Modalità shuffle attiva: la coda è una permutazione casuale dei
+   * brani che erano già in coda (invariante I5: lo shuffle non unisce
+   * show list e pirate day, li permuta).
+   */
+  isShuffled: boolean;
+  /**
+   * Ordine NATURALE della coda (id dei brani), salvato quando lo shuffle
+   * viene attivato: serve per tornare all'ordine originale quando lo
+   * shuffle viene spento. Solo id (non i brani interi): lo stato
+   * persistito in localStorage non raddoppia di peso.
+   */
+  shuffleBaseOrder: number[] | null;
+  /**
+   * Stack degli indici già riprodotti in modalità shuffle: il "precedente"
+   * torna davvero al brano ascoltato prima, non al brano "a sinistra"
+   * nell'ordine mescolato.
+   */
+  shuffleHistory: number[];
+
   isPlaying: boolean;
   isMuted: boolean;
   volume: number; // 0..1
@@ -58,6 +84,14 @@ interface PlayerState {
     source?: QueueSource,
   ) => void;
   playTrack: (track: Track, queue?: Track[], source?: QueueSource) => void;
+  /**
+   * Attiva/disattiva lo shuffle della coda.
+   *
+   * @param tracks coda da usare se lo store ne è vuota (la show list
+   *   caricata dalla pagina player).
+   * @param source provenienza di quella coda.
+   */
+  toggleShuffle: (tracks: Track[], source: QueueSource) => void;
   toggle: () => void;
   setPlaying: (b: boolean) => void;
   next: () => void;
@@ -76,6 +110,10 @@ export const usePlayerStore = create<PlayerState>()(
       queueIndex: -1,
       queueSource: "show-list",
 
+      isShuffled: false,
+      shuffleBaseOrder: null,
+      shuffleHistory: [],
+
       isPlaying: false,
       isMuted: false,
       volume: 1,
@@ -88,6 +126,9 @@ export const usePlayerStore = create<PlayerState>()(
             queue: [],
             queueIndex: -1,
             queueSource: source,
+            isShuffled: false,
+            shuffleBaseOrder: null,
+            shuffleHistory: [],
           });
           return;
         }
@@ -99,21 +140,91 @@ export const usePlayerStore = create<PlayerState>()(
           queueSource: source,
           progress: 0,
           isPlaying: true,
+          // Coda nuova → lo shuffle precedente non vale più.
+          isShuffled: false,
+          shuffleBaseOrder: null,
+          shuffleHistory: [],
         });
       },
 
       playTrack: (track, queue, source = "show-list") => {
         const finalQueue = queue ?? [track];
         const idx = finalQueue.findIndex((t) => t.id === track.id);
-        set({
-          queue: finalQueue,
-          queueIndex: idx >= 0 ? idx : 0,
-          currentTrack: track,
-          queueSource: source,
-          progress: 0,
-          isPlaying: true,
+        set((s) => {
+          // Stessa coda (stessi brani, stesso ordine) → è solo un "salta a
+          // questo brano": lo shuffle resta attivo e l'indice corrente
+          // entra nella cronologia. Coda diversa → lista nuova: lo shuffle
+          // si spegne e la lista naturale prende il posto.
+          const keepShuffle = sameOrder(s.queue, finalQueue) && s.isShuffled;
+          return {
+            queue: finalQueue,
+            queueIndex: idx >= 0 ? idx : 0,
+            currentTrack: track,
+            queueSource: source,
+            progress: 0,
+            isPlaying: true,
+            isShuffled: keepShuffle,
+            shuffleBaseOrder: keepShuffle ? s.shuffleBaseOrder : null,
+            shuffleHistory:
+              keepShuffle && s.queueIndex >= 0
+                ? [...s.shuffleHistory, s.queueIndex]
+                : [],
+          };
         });
       },
+
+      // ── Shuffle ───────────────────────────────────────────────────────
+      //
+      // Lo shuffle mescola i brani GIÀ PRESENTI nella coda: è una
+      // PERMUTAZIONE, non un mix. Nessun brano entra dalla lista opposta,
+      // quindi l'invariante I5 (coda = show list XOR pirate day) resta
+      // valido per costruzione.
+      toggleShuffle: (tracks, source) =>
+        set((s) => {
+          // Coda dello store se c'è, altrimenti quella passata dalla UI
+          // (la show list di fallback della pagina player).
+          const queue = s.queue.length > 0 ? s.queue : tracks;
+          if (queue.length === 0) return s;
+
+          if (s.isShuffled) {
+            // Shuffle OFF → si torna all'ordine naturale della coda.
+            const base = s.shuffleBaseOrder;
+            if (!base) return { isShuffled: false, shuffleHistory: [] };
+            const { queue: restored, queueIndex } = buildRestoredQueue(
+              queue,
+              base,
+              s.currentTrack,
+            );
+            return {
+              queue: restored,
+              queueIndex,
+              currentTrack: restored[queueIndex] ?? s.currentTrack,
+              isShuffled: false,
+              shuffleBaseOrder: null,
+              shuffleHistory: [],
+            };
+          }
+
+          // Shuffle ON → il brano in play resta il primo della coda, gli
+          // altri vengono mescolati.
+          const { queue: shuffled, queueIndex, baseOrder } = buildShuffledQueue(
+            queue,
+            s.currentTrack,
+            source,
+          );
+          return {
+            queue: shuffled,
+            queueIndex,
+            currentTrack: shuffled[queueIndex] ?? s.currentTrack,
+            isShuffled: true,
+            shuffleBaseOrder: baseOrder,
+            shuffleHistory: [],
+            // `progress` NON viene azzerato: il brano continua a suonare da
+            // dove era. Se invece non c'era nessun brano in play, la coda
+            // mescolata parte da capo.
+            ...(s.currentTrack ? {} : { progress: 0, isPlaying: true }),
+          };
+        }),
 
       // Forma funzionale: legge lo stato più recente senza passare per get(),
       // che può essere stale se più azioni sono accodate nello stesso tick.
@@ -130,11 +241,31 @@ export const usePlayerStore = create<PlayerState>()(
             currentTrack: s.queue[nextIdx],
             progress: 0,
             isPlaying: true,
+            // In shuffle il "precedente" torna alla cronologia reale.
+            shuffleHistory:
+              s.isShuffled && s.queueIndex >= 0
+                ? [...s.shuffleHistory, s.queueIndex]
+                : s.shuffleHistory,
           };
         }),
 
       prev: () =>
         set((s) => {
+          // In modalità shuffle il "precedente" riprende l'ultimo brano
+          // ascoltato (cronologia), non il brano a sinistra nell'ordine
+          // mescolato.
+          if (s.isShuffled && s.shuffleHistory.length > 0) {
+            const prevIdx = s.shuffleHistory[s.shuffleHistory.length - 1];
+            if (prevIdx >= 0 && prevIdx < s.queue.length) {
+              return {
+                queueIndex: prevIdx,
+                currentTrack: s.queue[prevIdx],
+                progress: 0,
+                isPlaying: true,
+                shuffleHistory: s.shuffleHistory.slice(0, -1),
+              };
+            }
+          }
           if (s.queueIndex <= 0) return s; // inizio coda: no-op
           const prevIdx = s.queueIndex - 1;
           return {
@@ -159,6 +290,9 @@ export const usePlayerStore = create<PlayerState>()(
           queueSource: "show-list",
           isPlaying: false,
           progress: 0,
+          isShuffled: false,
+          shuffleBaseOrder: null,
+          shuffleHistory: [],
         }),
     }),
     {
@@ -171,14 +305,34 @@ export const usePlayerStore = create<PlayerState>()(
       // "show-list" → il player mostrava il cuore dei preferiti su brani
       // NON preferitabili (invariante I3). La migrazione scarta la coda:
       // l'utente riparte dalla show list, senza cuori fuori posto.
-      version: 2,
-      migrate: (persisted) => {
+      //
+      // v3: aggiunti `isShuffled` e `shuffleBaseOrder` (lo stato di
+      // shuffle viaggia con la coda). La coda v2 è valida (ha già
+      // `queueSource`) → si conserva, non si scarta.
+      version: 3,
+      migrate: (persisted, version) => {
         const state = (persisted ?? {}) as Partial<PlayerState>;
+        if (version < 2) {
+          return {
+            queue: [],
+            queueIndex: -1,
+            currentTrack: null,
+            queueSource: "show-list" as const,
+            isShuffled: false,
+            shuffleBaseOrder: null,
+            progress: typeof state.progress === "number" ? state.progress : 0,
+            isMuted: state.isMuted ?? false,
+            volume: state.volume ?? 1,
+            isPlaying: false,
+          };
+        }
         return {
-          queue: [],
-          queueIndex: -1,
-          currentTrack: null,
-          queueSource: "show-list" as const,
+          queue: state.queue ?? [],
+          queueIndex: state.queueIndex ?? -1,
+          currentTrack: state.currentTrack ?? null,
+          queueSource: state.queueSource ?? ("show-list" as const),
+          isShuffled: state.isShuffled ?? false,
+          shuffleBaseOrder: state.shuffleBaseOrder ?? null,
           progress: typeof state.progress === "number" ? state.progress : 0,
           isMuted: state.isMuted ?? false,
           volume: state.volume ?? 1,
@@ -194,6 +348,10 @@ export const usePlayerStore = create<PlayerState>()(
         // l'utente deve ritrovare "sto ascoltando il pirate day" (e non
         // vedere il cuore dei preferiti su un brano non preferitabile).
         queueSource: state.queueSource,
+        // Anche lo shuffle viaggia con la coda: dopo un reload l'utente
+        // ritrova la coda mescolata e può tornare all'ordine naturale.
+        isShuffled: state.isShuffled,
+        shuffleBaseOrder: state.shuffleBaseOrder,
         progress: state.progress,
         isMuted: state.isMuted,
         volume: state.volume,
