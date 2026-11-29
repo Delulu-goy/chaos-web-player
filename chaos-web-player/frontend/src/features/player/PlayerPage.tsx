@@ -9,7 +9,6 @@
 import { useEffect, useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  Repeat,
   Shuffle,
   SkipBack,
   Play,
@@ -382,28 +381,19 @@ function PlayerView({
         >
           <SkipForward size={26} />
         </button>
-        <div className="flex items-center gap-4">
-          <button
-            aria-label={isShuffled ? "Shuffle attivo" : "Shuffle"}
-            aria-pressed={isShuffled}
-            onClick={onToggleShuffle}
-            disabled={!canShuffle}
-            className={
-              isShuffled
-                ? "text-accent"
-                : "text-white/80 transition-opacity hover:opacity-60 disabled:text-white/40 disabled:opacity-40"
-            }
-          >
-            <Shuffle size={22} />
-          </button>
-          <button
-            aria-label="Ripeti (placeholder)"
-            className="text-white/40"
-            disabled
-          >
-            <Repeat size={22} />
-          </button>
-        </div>
+        <button
+          aria-label={isShuffled ? "Shuffle attivo" : "Shuffle"}
+          aria-pressed={isShuffled}
+          onClick={onToggleShuffle}
+          disabled={!canShuffle}
+          className={
+            isShuffled
+              ? "text-accent"
+              : "text-white/80 transition-opacity hover:opacity-60 disabled:text-white/40 disabled:opacity-40"
+          }
+        >
+          <Shuffle size={22} />
+        </button>
       </div>
 
       {/* Queue */}
