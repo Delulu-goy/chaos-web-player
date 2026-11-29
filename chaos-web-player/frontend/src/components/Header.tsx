@@ -1,18 +1,18 @@
 // Chaos Radio — Header riusato in tutte le pagine protette.
-// Mostra logo rotante + titolo + username dell'utente attivo con il pallino
-// "on air" lampeggiante + link di logout che riporta alla pagina di login.
+// Due righe, come nel riferimento:
 //
-// Layout a UNA sola riga (come negli screenshot di riferimento):
-//   sx → logo + "CHAOS RADIO", allineati verticalmente e centrati nella fascia
-//   dx → colonna: username + pallino sopra, logout (link piccolo) sotto
+//   riga 1 → sx: logo + "CHAOS RADIO" | dx: "ON AIR" + pallino lampeggiante
+//   riga 2 → sx: "logged as <username>" | dx: link di logout
 //
-// Il pallino sta a destra dell'username dentro il gruppo allineato a destra:
-// resta sempre ancorato al bordo destro dell'header, quindi non si sposta
-// al variare della lunghezza dello username (che viene troncato).
+// La riga 2 nasce da una separazione grigia (filetto bianco/10) e sparisce
+// del tutto se non c'è un utente loggato.
 //
-// Nota: l'header resta a riga unica di proposito. Con il logout su una riga
-// separata la fascia si allungava e il logo smetteva di essere centrato
-// verticalmente: tornava al bordo superiore con un vuoto in basso a sinistra.
+// L'username non sta più accanto al pallino: il pallino segnala la
+// trasmissione ("ON AIR"), l'identità sta nella riga 2. Il campo usato è il
+// displayName, come nella versione precedente.
+//
+// Il padding con safe-area-inset-top resta solo sulla riga 1: applicarlo
+// all'header intero spingerebbe anche la riga 2 sotto il notch di iOS.
 
 import { useNavigate } from "react-router-dom";
 import LogoMark from "./LogoMark";
@@ -37,36 +37,39 @@ export default function Header({ className = "" }: HeaderProps) {
 
   return (
     <header
-      className={`flex shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-chaos-black px-4 pb-3 pt-[calc(env(safe-area-inset-top,0px)+1rem)] sm:px-6 ${className}`}
+      className={`flex shrink-0 flex-col border-b border-white/10 bg-chaos-black ${className}`}
     >
-      <div className="flex shrink-0 items-center gap-3">
-        <LogoMark size={36} />
-        <span className="text-lg font-bold tracking-tight sm:text-xl">
-          CHAOS RADIO
-        </span>
+      {/* Riga 1 — logo e nome a sinistra, "ON AIR" e pallino a destra. */}
+      <div className="flex items-center justify-between gap-3 px-4 pb-3 pt-[calc(env(safe-area-inset-top,0px)+1rem)] sm:px-6">
+        <div className="flex shrink-0 items-center gap-3">
+          <LogoMark size={36} />
+          <span className="text-lg font-bold tracking-tight sm:text-xl">
+            CHAOS RADIO
+          </span>
+        </div>
+
+        <div
+          className="flex shrink-0 items-center gap-2 text-sm"
+          style={{ color: "#FF5A1F" }}
+          aria-label="In onda"
+        >
+          <span className="uppercase tracking-wide">ON AIR</span>
+          <span
+            className="h-2 w-2 shrink-0 animate-pulse rounded-full"
+            style={{ backgroundColor: "#FF5A1F" }}
+            aria-hidden="true"
+          />
+        </div>
       </div>
 
+      {/* Riga 2 — filetto grigio + sessione: username a sinistra, logout a destra. */}
       {username && (
-        <div className="flex min-w-0 flex-col items-end gap-0.5">
-          <div
-            className="flex min-w-0 items-center gap-2 text-sm"
-            style={{ color: "#FF5A1F" }}
-            aria-label="In onda"
-          >
-            <span className="min-w-0 truncate max-w-[9rem] sm:max-w-[14rem]">
-              {username}
-            </span>
-            <span
-              className="h-2 w-2 shrink-0 animate-pulse rounded-full"
-              style={{ backgroundColor: "#FF5A1F" }}
-              aria-hidden="true"
-            />
-          </div>
-
+        <div className="flex items-center justify-between gap-3 border-t border-white/10 px-4 py-2 text-xs text-white/40 sm:px-6">
+          <span className="min-w-0 flex-1 truncate">logged as {username}</span>
           <button
             type="button"
             onClick={handleLogout}
-            className="text-xs underline underline-offset-2 text-white/40 transition-colors hover:text-white/80 focus:outline-none focus-visible:text-white"
+            className="shrink-0 underline underline-offset-2 text-white/40 transition-colors hover:text-white/80 focus:outline-none focus-visible:text-white"
           >
             logout
           </button>

@@ -134,6 +134,11 @@
     animation: none;
   }
 
+  /* Niente lampeggio del pallino "ON AIR" nell'header. */
+  .animate-pulse {
+    animation: none;
+  }
+
   /* Niente scorrimento: le copertine cambiano di colpo. */
   .cover-layer {
     transition: none;
