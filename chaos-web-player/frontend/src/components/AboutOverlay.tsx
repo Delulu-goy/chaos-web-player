@@ -44,7 +44,7 @@ interface AboutOverlayProps {
 }
 
 const VERSION = "chaosradio_v1.0";
-const CREDIT = "Developed by GGSabani";
+const CREDIT = "Developed by GGsabani";
 const MAIL_LABEL = "SEND MESSAGE";
 const SITE_LABEL = "CHAOSROOM.ONLINE";
 
@@ -342,7 +342,7 @@ export default function AboutOverlay({ onClose }: AboutOverlayProps) {
 
           <div className="mt-5 flex flex-col gap-6 text-[13px] leading-[0.875rem] text-white/90">
             {PARAGRAPHS.map((p) => (
-              <p key={p} className="glitch-slice">
+              <p key={p} className="glitch-slice text-justify">
                 {p}
               </p>
             ))}

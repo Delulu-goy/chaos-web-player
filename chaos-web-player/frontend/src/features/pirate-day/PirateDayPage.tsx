@@ -175,7 +175,7 @@ export default function PirateDayPage() {
         <h1 className="min-w-0 truncate text-2xl">{data.title}</h1>
         <div className="flex shrink-0 flex-col items-end gap-1">
           {countdown && (
-            <span className="font-mono text-sm text-white/60">{countdown}</span>
+            <span className="font-mono text-[13px] text-white/60">{countdown}</span>
           )}
           <div
             className="h-1.5 w-24 overflow-hidden rounded-full bg-white/15 sm:w-40"
