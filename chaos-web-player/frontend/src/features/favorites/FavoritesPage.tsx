@@ -11,6 +11,7 @@
 
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { Heart } from "lucide-react";
 import AppShell from "../../components/AppShell";
 import type { TabKey } from "../../components/BottomNav";
 import LoadingView from "../../components/ui/LoadingView";
@@ -88,6 +89,7 @@ export default function FavoritesPage() {
         <div className="mt-8">
           <EmptyState
             variant="empty"
+            icon={Heart}
             title="Nessun preferito"
             message="Tocca il cuore su un brano per aggiungerlo ai preferiti."
           />
