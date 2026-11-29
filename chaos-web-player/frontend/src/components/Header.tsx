@@ -64,15 +64,18 @@ export default function Header({ className = "" }: HeaderProps) {
 
       {/* Riga 2 — filetto grigio + sessione: username a sinistra, logout a destra.
 
-          Il grigio del testo è campionato dal mock di riferimento: i pixel
-          più chiari del "logged as" arrivano a #6D6D6D, il 99° percentile a
-          #5A5A5A → il tono del testo sta intorno a #626262. Su fondo
-          #0d0d0d (il nero dell'header) la stessa resa si ottiene con il
-          bianco al 35%: il 40% (che dava #6E6E6E) era più chiaro del
-          mock, al vertice della scala. */}
+          I tre grigi sono campionati dal mock di riferimento (pixel più
+          chiari di ogni testo, che coincidono con il colore nominale):
+            "logged as"   -> 60  = bianco al 20%  (#3D3D3D su #0d0d0d)
+            username      -> 105 = bianco al 40%  (#6E6E6E su #0d0d0d)
+            "logout"      -> 94  = bianco al 35%  (#626262 su #0d0d0d)
+          L'etichetta resta quindi nettamente più spenta del nome utente. */}
       {username && (
-        <div className="flex items-center justify-between gap-3 border-t border-white/10 px-4 py-2 text-xs text-white/35 sm:px-6">
-          <span className="min-w-0 flex-1 truncate">logged as {username}</span>
+        <div className="flex items-center justify-between gap-3 border-t border-white/10 px-4 py-2 text-xs sm:px-6">
+          <span className="min-w-0 flex-1 truncate">
+            <span className="text-white/20">{"logged as "}</span>
+            <span className="text-white/40">{username}</span>
+          </span>
           <button
             type="button"
             onClick={handleLogout}
