@@ -83,6 +83,20 @@
   .pt-content-safe {
     padding-top: calc(env(safe-area-inset-top, 0px) + 1.5rem);
   }
+
+  /* Colonna unica dell'app: la larghezza massima di TUTTO il layout protetto.
+
+     Vive qui e solo qui (il root di AppShell) perché è l'unico punto da cui
+     header, corpo delle tab e bottom nav ereditano la larghezza: applicare un
+     cap a uno solo dei tre faceva divergere l'header/navbar (a tutta
+     larghezza) dal corpo (fermato a 512px) su iPad e desktop.
+
+     448px (max-w-md) sotto i 640px, 512px (sm:max-w-lg) da 640px in su:
+     le stesse misure del vecchio vincolo sul contenuto, così la larghezza
+     del corpo delle tab non cambia. */
+  .app-col {
+    @apply mx-auto w-full max-w-md sm:max-w-lg;
+  }
 }
 
 @layer utilities {

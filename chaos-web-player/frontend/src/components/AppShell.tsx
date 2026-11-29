@@ -5,6 +5,14 @@
 // di <main> che ha overflow-y-auto → Header e BottomNav restano fissi mentre solo
 // il contenuto centrale scrolla. `overflow-hidden` sul root previene scroll-bounce
 // della pagina intera in iOS PWA standalone.
+//
+// La larghezza è unica per tutto il layout: il root È la colonna (`app-col`:
+// max 448px, 512px da 640px in su) e Header, <main> e BottomNav la ereditano
+// come flex children, quindi hanno tutti la stessa larghezza del corpo delle
+// tab. Prima il cap era applicato solo al div interno di <main>: su iPad e
+// desktop header e navbar restavano a tutta larghezza mentre il corpo si
+// fermava a 512px. Ora il cap vive in un solo punto (.app-col in index.css)
+// e i tre blocchi non possono più divergere.
 
 import type { ReactNode } from "react";
 import Header from "./Header";
@@ -24,10 +32,11 @@ export default function AppShell({
   hasNotifications = false,
 }: AppShellProps) {
   return (
-    <div className="flex h-[100dvh] w-full flex-col overflow-hidden bg-chaos-surface font-mono text-white">
+    <div className="app-col flex h-[100dvh] flex-col overflow-hidden bg-chaos-surface font-mono text-white">
       <Header />
       <main className="flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-md flex-col px-4 pb-content-safe pt-6 sm:max-w-lg sm:px-6">
+        {/* Solo il padding orizzontale: il cap di larghezza sta sul root. */}
+        <div className="flex flex-col px-4 pb-content-safe pt-6 sm:px-6">
           {children}
         </div>
       </main>
