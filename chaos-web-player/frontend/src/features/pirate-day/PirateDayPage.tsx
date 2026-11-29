@@ -217,28 +217,29 @@ export default function PirateDayPage() {
         </div>
       )}
 
-      {/* Track list */}
-      {data.items.length === 0 ? (
-        <div className="mt-12">
+      {/* Track list — il divisore chiude il blocco curatore (stessi spazi
+          di quello sopra: 24px sopra la linea, 24px sotto). */}
+      <div className="mt-6 border-t border-white/10 pt-6">
+        {data.items.length === 0 ? (
           <EmptyState
             variant="empty"
             title="Playlist vuota"
             message="Il curatore non ha ancora aggiunto brani."
           />
-        </div>
-      ) : (
-        <ul className="mt-8 flex flex-col gap-6">
-          {data.items.map((track) => (
-            <li key={track.id}>
-              <TrackListItem
-                track={track}
-                onPlay={handlePlay}
-                showFavorite={false}
-              />
-            </li>
-          ))}
-        </ul>
-      )}
+        ) : (
+          <ul className="flex flex-col gap-6">
+            {data.items.map((track) => (
+              <li key={track.id}>
+                <TrackListItem
+                  track={track}
+                  onPlay={handlePlay}
+                  showFavorite={false}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </AppShell>
   );
 }

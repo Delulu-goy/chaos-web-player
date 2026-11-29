@@ -68,11 +68,8 @@ export default function CuratorCard({ curator }: CuratorCardProps) {
         {/* Name + role */}
         <div className="min-w-0 flex-1">
           <p className="truncate text-lg">{curator.name}</p>
-          {/* Divisore sotto il nome: stessi spazi di quello sopra
-              (24px sopra la linea, 24px sotto). */}
-          <div className="mt-6 border-t border-white/10" />
           {curator.role && (
-            <p className="mt-6 truncate text-sm text-white/60">{curator.role}</p>
+            <p className="truncate text-sm text-white/60">{curator.role}</p>
           )}
         </div>
 
