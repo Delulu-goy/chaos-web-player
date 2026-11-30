@@ -73,9 +73,9 @@ export default function Header({ className = "", onLogoClick }: HeaderProps) {
           style={{ color: "#FF5A1F" }}
           aria-label="In onda"
         >
-          <span className="uppercase tracking-wide">ON AIR</span>
+          <span className="text-xs uppercase tracking-wide">ON AIR</span>
           <span
-            className="h-2 w-2 shrink-0 animate-pulse rounded-full"
+            className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full"
             style={{ backgroundColor: "#FF5A1F" }}
             aria-hidden="true"
           />
