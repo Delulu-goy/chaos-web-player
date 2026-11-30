@@ -49,7 +49,7 @@ export default function AppShell({
   const closeAbout = useCallback(() => setAboutOpen(false), []);
 
   return (
-    <div className="app-col flex h-[100dvh] flex-col overflow-hidden bg-chaos-surface font-mono text-white">
+    <div className="app-col flex h-[100dvh] flex-col overflow-hidden bg-grain font-mono text-white">
       <Header onLogoClick={openAbout} />
 
       {/* Wrapper di main + bottom nav: è il containing block dell'overlay
