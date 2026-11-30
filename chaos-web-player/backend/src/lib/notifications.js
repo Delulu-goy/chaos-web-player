@@ -64,7 +64,8 @@ export function formatTracksSummary(tracks) {
  * Notifica broadcast: nuovi brani entrati nella show list.
  *
  * Una sola notifica per batch di scan (non una per brano): il testo
- * elenca i brani arrivati in quel giro.
+ * elenca i brani arrivati in quel giro. L'etichetta dei brani nuovi è
+ * "nu mix" (stessa per 1 brano o per molti).
  *
  * @param {import("../../generated/prisma/client.ts").PrismaClient} prisma
  * @param {Array<{id: number, title: string, artist: string}>} tracks
@@ -72,11 +73,11 @@ export function formatTracksSummary(tracks) {
 export async function notifyNewTracks(prisma, tracks) {
   if (!Array.isArray(tracks) || tracks.length === 0) return null;
 
-  const noun = tracks.length === 1 ? "nuovo brano" : "nuovi brani";
-  const body = `${tracks.length} ${noun} in Show List: ${formatTracksSummary(tracks)}`;
+  // Etichetta unica, indipendente dal numero di brani: "nu mix".
+  const body = `${tracks.length} nu mix in Show List: ${formatTracksSummary(tracks)}`;
 
   return createNotification(prisma, {
-    title: "Nuovi brani in Show List",
+    title: "Nu mix in Show List",
     body,
     kind: "NEW_TRACKS",
     userId: null,

@@ -49,7 +49,7 @@ chaos web player/               ← ROOT DEL REPO (è qui .cpanel.yml)
 |---|---|
 | **Notifiche: storico** | Le notifiche lette **sparivano** dalla lista (l'endpoint filtrava le broadcast già lette) e quelle target erano sempre `read: true`. Ora `GET /api/notifications` restituisce lo storico paginato `{items, total, page, limit, unreadCount}`: le lette restano in grigio |
 | **Notifiche: lettura** | Niente più click-per-notifica: **visitare** la pagina notifiche chiama `POST /api/notifications/read-all` e le marchia tutte come lette (stato per utente in `notification_reads`) |
-| **Notifiche: nuovi brani** | Il cron `scan.js` non notificava nulla quando entravano MP3 in libreria. Ora ogni batch di scan con brani nuovi genera una notifica broadcast "Nuovi brani in Show List" (i brani del Pirate Day sono esclusi: hanno già la loro) |
+| **Notifiche: nuovi brani** | Il cron `scan.js` non notificava nulla quando entravano MP3 in libreria. Ora ogni batch di scan con brani nuovi genera una notifica broadcast "Nu mix in Show List" (i brani del Pirate Day sono esclusi: hanno già la loro) |
 | **Notifiche: creazione custom** | Nuovo `POST /api/notifications` (solo admin, lista `ADMIN_EMAILS`) e `DELETE /api/notifications/:id` per rimuovere un annuncio sbagliato |
 | **Notifiche: schema** | `notifications` ha ora `kind` (`NEW_TRACKS`/`PIRATE_DAY`/`CUSTOM`), `title`, `meta`, `dedupeKey` e una **FK verso `users`** (prima `user_id` non era referenziata) |
 
@@ -195,7 +195,7 @@ verifica con `curl -s https://radio.chaosroom.online/api/debug` →
 Non si inseriscono più righe a mano: c'è lo **scanner** (cron ogni 5') e la
 pipeline del **Pirate Day**.
 
-1. **Libreria**: upload dei MP3 in `/home/<user>/radio.chaosroom.online/chaos-web-player/backend/private/audio/` → il cron `scan.js` legge i tag ID3, estrae le cover, calcola le waveform e popola `tracks`; i brani finiscono nella playlist `show-list`. Quando entrano brani nuovi nasce una **notifica broadcast "Nuovi brani in Show List"** (una per batch di scan).
+1. **Libreria**: upload dei MP3 in `/home/<user>/radio.chaosroom.online/chaos-web-player/backend/private/audio/` → il cron `scan.js` legge i tag ID3, estrae le cover, calcola le waveform e popola `tracks`; i brani finiscono nella playlist `show-list`. Quando entrano brani nuovi nasce una **notifica broadcast "Nu mix in Show List"** (una per batch di scan).
 2. **Pirate Day**: upload dei MP3 dell'edizione in `private/audio/pirate-day/` → `npm run pirate-day:init` genera il `manifest.json` (curatore, descrizione, data) → il cron orario `pirate-day.js` pubblica l'edizione (playlist + items + notifica) e, alla scadenza, la ripulisce (file + righe).
 3. I brani dell'edizione Pirate Day **non sono preferitabili**: il server li espone con `favoriteable: false` e risponde **403** a `POST /api/favorites/:id`.
 

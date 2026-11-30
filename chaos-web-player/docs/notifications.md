@@ -55,7 +55,7 @@ scaduta non ne crea una seconda.
   (c'è una FK verso `users.id` con `ON DELETE CASCADE`).
 - `title` è l'intestazione: viene mostrata **solo per le notifiche custom**
   (`kind = CUSTOM`), dove è l'unico titolo. Nelle automatiche (`NEW_TRACKS`,
-  `PIRATE_DAY`) è ridondante — il `body` lo contiene già ("3 nuovi brani in
+  `PIRATE_DAY`) è ridondante — il `body` lo contiene già ("3 nu mix in
   Show List: …", "Pirate Day #25 is on the air") — quindi la UI non lo
   disegna: restano solo la riga data/chip e il testo.
 - `body` è il testo (supporta `**grassetto**`, reso in arancione).
@@ -230,7 +230,7 @@ custom da admin → 201 + visibilità + cleanup.
 > per eseguire lo smoke test più volte in fila usa un'altra IP o alza
 > `AUTH_RATE_LIMIT_MAX` nel pannello.
 
-### Test manuale della notifica "nuovi brani"
+### Test manuale della notifica "nu mix"
 
 ```bash
 # upload di un MP3 in

@@ -3,7 +3,7 @@
 //
 // Il titolo si mostra SOLO per le notifiche custom: nelle automatiche
 // (`NEW_TRACKS`, `PIRATE_DAY`) è ridondante, perché il body lo contiene
-// già ("3 nuovi brani in Show List: …", "Pirate Day #25 is on the air").
+// già ("3 nu mix in Show List: …", "Pirate Day #25 is on the air").
 // Per queste resta quindi solo la riga data + chip e il body.
 //
 // La notifica NON è cliccabile: lo stato "letto" dipende solo dalla
@@ -18,7 +18,7 @@ import type {
 
 /** Etichetta leggibile per l'origine della notifica. */
 const KIND_LABEL: Record<NotificationKind, string | null> = {
-  NEW_TRACKS: "NUOVI BRANI",
+  NEW_TRACKS: "NU MIX",
   PIRATE_DAY: "PIRATE DAY",
   CUSTOM: null,
 };

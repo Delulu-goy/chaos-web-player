@@ -68,7 +68,7 @@ npm run scan
    `PIRATE_DAY_DIR`**, ordinati per `addedAt desc` (la UX della show list non
    cambia). I brani del Pirate Day restano nella tabella `tracks` (servono per
    stream/cover/waveform) ma non compaiono nella show list.
-8. **Crea la notifica broadcast "Nuovi brani in Show List"** quando entrano
+8. **Crea la notifica broadcast "Nu mix in Show List"** quando entrano
    brani nuovi: confronta i file trovati con quelli già in `tracks` (snapshot
    fatto **prima** della scansione) e, per i file davvero creati (verificati
    sul DB, così i tag corrotti non contano) e **fuori** `PIRATE_DAY_DIR`,

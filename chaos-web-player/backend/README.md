@@ -327,7 +327,7 @@ Env opzionali:
 
 Lo script è idempotente: rieseguendolo non duplica righe (UPSERT su `file_path`) e cancella i track orfani (file presenti in DB ma non più su disco). Vedere `scripts/README.md` per i dettagli.
 
-**Notifica "nuovi brani in Show List"**: a ogni giro lo scanner confronta i
+**Notifica "nu mix in Show List"**: a ogni giro lo scanner confronta i
 file trovati con quelli già in `tracks`: se sono entrati brani nuovi (e non
 sono brani del Pirate Day, che hanno già la notifica dedicata) crea **una
 notifica broadcast per batch** con l'elenco dei brani. Il giro senza novità

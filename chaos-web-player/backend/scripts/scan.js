@@ -12,7 +12,7 @@
 //    ricostruiti a ogni giro con i brani della libreria ESCLUSI quelli
 //    sotto PIRATE_DAY_DIR (i brani del Pirate Day vivono solo nella
 //    playlist dell'edizione, mai nella show list).
-//  - Crea la notifica broadcast "nuovi brani in Show List" quando
+//  - Crea la notifica broadcast "nu mix in Show List" quando
 //    entrano brani nuovi (una notifica per batch di scan). I brani del
 //    Pirate Day sono esclusi: hanno la notifica dedicata.
 //
@@ -96,7 +96,7 @@ async function cleanOrphanCovers(usedCoverSet) {
 }
 
 /**
- * Crea la notifica broadcast "nuovi brani in Show List".
+ * Crea la notifica broadcast "nu mix in Show List".
  *
  * Una notifica per batch di scan: il testo elenca i brani entrati in
  * quel giro. Nessuna notifica se non è arrivato niente di nuovo (è il
@@ -127,7 +127,7 @@ async function notifyNewShowListTracks(audioFiles, knownFilePaths) {
   const { notification, created } = await notifyNewTracks(prisma, showTracks);
   if (created) {
     logger.log(
-      `notifica: ${showTracks.length} nuovi brani in show list (#${notification.id})`,
+      `notifica: ${showTracks.length} nu mix in show list (#${notification.id})`,
     );
   }
 }
@@ -283,7 +283,7 @@ async function main() {
     process.exitCode = 1;
   }
 
-  // ── 4b. Notifica: nuovi brani in show list ──────────────────────────
+  // ── 4b. Notifica: nu mix in show list ──────────────────────────────
   // Va DOPO la manutenzione della show list: la notifica deve riflettere
   // quello che è finito davvero in playlist. Un errore qui non deve mai
   // far fallire lo scan.
