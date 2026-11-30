@@ -2,7 +2,12 @@
 // Riga riusata in Playlist, Favorites, Pirate Day.
 // Mostra: cover quadrata, titolo, artista, anno, cuore favorite.
 // Quando `highlightPlaying` è true (PlayerPage queue + PlaylistPage),
-// la riga del brano attualmente in play riceve bg-chaos-trackActive.
+// la riga del brano attualmente in play riceve un gradiente che parte da
+// chaos.trackActive (#191b1c) e sfuma a trasparente: il fondo dell'app è
+// in grana (layer pseudo-elemento su AppShell), quindi una sfumatura
+// "a colori" finirebbe con un campo piatto che stacca dalla texture.
+// Il trasparente lascia passare il grana sotto, e la riga non in play
+// resta senza sfondo.
 //
 // Area di click: tutta la riga è cliccabile per riprodurre il brano, non
 // solo la cover. Si usa il pattern dello "stretched button": la cover resta
@@ -66,7 +71,7 @@ export default function TrackListItem({
       className="group relative flex cursor-pointer items-center gap-4 rounded-sm"
       style={
         active
-          ? { backgroundImage: "linear-gradient(to right, #191b1c 0%, #141516 100%)" }
+          ? { backgroundImage: "linear-gradient(to right, #191b1c 0%, transparent 100%)" }
           : undefined
       }
       aria-current={active ? "true" : undefined}
