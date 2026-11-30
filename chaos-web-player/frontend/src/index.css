@@ -6,11 +6,12 @@
   /* ── Sfondo e grana ────────────────────────────────────────────────────
      --bg:    il fondo scuro dell'app (= chaos.surface, #141516).
      --noise: tile SVG di rumore (feTurbulence) usato come grana sul
-              fondo. Il tile è 200x200 come in .glitch-noise, così la
-              grana ha la stessa "grana" del resto degli effetti. */
+              fondo. Tile 160x160 in 1:1 col pixel: la grana resta
+              nitida e il salto della texture resta leggibile come
+              "statico" e non come una sfocatura. */
   :root {
     --bg: #141516;
-    --noise: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 1 0 0 0 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+    --noise: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='1' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 1 0 0 0 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
   }
 
   html,
@@ -108,9 +109,12 @@
     @apply mx-auto w-full max-w-md sm:max-w-lg;
   }
 
-  /* ── Grana sul fondo ───────────────────────────────────────────────────
+  /* ── Grana animata sul fondo ───────────────────────────────────────────
      Overlay di rumore (SVG feTurbulence) sopra il colore base, in "screen"
      per non scurire il fondo ma solo accenderne i granuli.
+
+     La texture non è ferma: salta di continuo (keyframe `grain`, 6
+     posizioni al secondo) come la statico di una TV.
 
      Il layer sta dietro al contenuto, non davanti:
      - `position: relative` rende l'elemento containing block del ::before;
@@ -121,24 +125,32 @@
        continuano a coprirlo col loro nero pieno, la grana si vede nel
        corpo (main), che è trasparente e mostra il fondo dell'app.
 
+     `inset: -100px`: il layer è più grande del contenitore di 100px per
+     lato, così il salto della texture non scopre mai i bordi. Il
+     ritaglio lo fa `overflow: hidden` qui sotto (il root di AppShell lo
+     dichiara già, ma la utility si tiene autosufficiente).
+
      Il puntatore passa attraverso (`pointer-events: none`): il grain è
      solo decorativo e non deve bloccare i tap. */
   .bg-grain {
     position: relative;
     isolation: isolate;
+    overflow: hidden;
     background-color: var(--bg);
   }
 
   .bg-grain::before {
     content: "";
     position: absolute;
-    inset: 0;
+    inset: -100px;
     z-index: -1;
     background-image: var(--noise);
-    background-size: 200px 200px;
+    background-size: 160px 160px;
     opacity: 0.055;
     mix-blend-mode: screen;
     pointer-events: none;
+    will-change: transform;
+    animation: grain 1s steps(1) infinite;
   }
 }
 
@@ -280,6 +292,31 @@
   }
   to {
     transform: rotate(360deg);
+  }
+}
+
+/* Salto della grana (statico TV): 6 posizioni al secondo.
+   `steps(1)` = nessuna interpolazione: la texture cambia di colpo, non
+   scorre. Le translate restano entro i ±90px del layer più grande del
+   contenitore, quindi i bordi non si scoprono mai. */
+@keyframes grain {
+  0% {
+    transform: translate(0, 0);
+  }
+  17% {
+    transform: translate(-70px, 50px);
+  }
+  33% {
+    transform: translate(60px, -90px);
+  }
+  50% {
+    transform: translate(-90px, -30px);
+  }
+  67% {
+    transform: translate(80px, 70px);
+  }
+  83% {
+    transform: translate(-40px, 90px);
   }
 }
 
@@ -481,6 +518,13 @@
 
   /* Niente lampeggio del pallino "ON AIR" nell'header. */
   .animate-pulse {
+    animation: none;
+  }
+
+  /* Niente salto della grana: la texture resta ferma.
+     La regola è fuori da @layer, quindi batte la regola in @layer
+     utilities (le regole non stratificate vincono su quelle stratificate). */
+  .bg-grain::before {
     animation: none;
   }
 
