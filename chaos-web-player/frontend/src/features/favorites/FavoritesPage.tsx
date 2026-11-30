@@ -90,8 +90,8 @@ export default function FavoritesPage() {
           <EmptyState
             variant="empty"
             icon={Heart}
-            title="Nessun preferito"
-            message="Tocca il cuore su un brano per aggiungerlo ai preferiti."
+            title="No favorites"
+            message="Tap the heart on a track to add it to your favorites."
           />
         </div>
       )}
