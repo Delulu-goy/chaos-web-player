@@ -103,45 +103,6 @@ export function coverPathFor(audioPath, coversDir) {
 }
 
 /**
- * Estrae (e salva su disco) la prima immagine embedded nei tag ID3.
- * Ritorna il path assoluto della cover salvata, o null se assente.
- */
-export async function writeCover(meta, audioPath, coversDir, logger = DEFAULT_LOGGER) {
-  const pictures = meta.common.picture;
-  if (!Array.isArray(pictures) || pictures.length === 0) return null;
-  const pic = pictures[0];
-  if (!pic || !pic.data) return null;
-
-  // music-metadata v12 restituisce Uint8Array (o Buffer a seconda dei casi).
-  // Normalizziamo a Buffer per fs.writeFileSync.
-  const buf = Buffer.isBuffer(pic.data)
-    ? pic.data
-    : Buffer.from(pic.data);
-
-  // Verifica formato base (JPEG magic bytes). Se non è un JPEG (PNG/etc),
-  // restituiamo null: il frontend accetta solo image/jpeg.
-  if (
-    buf.length < 4 ||
-    buf[0] !== 0xff ||
-    buf[1] !== 0xd8 ||
-    buf[2] !== 0xff
-  ) {
-    return null;
-  }
-
-  // Cap ragionevole: 5 MB. Copertine più grandi sono sospette.
-  if (buf.length > 5 * 1024 * 1024) {
-    return null;
-  }
-
-  const coverPath = coverPathFor(audioPath, coversDir);
-  // Difesa in profondità: coverPath deve stare dentro COVERS_DIR.
-  ensureInside(coversDir, coverPath);
-  fs.writeFileSync(coverPath, buf);
-  return coverPath;
-}
-
-/**
  * Scansiona un singolo file MP3 e ritorna i dati pronti per l'upsert.
  * Ritorna null in caso di errore di lettura/tag corrotti (skip).
  */
