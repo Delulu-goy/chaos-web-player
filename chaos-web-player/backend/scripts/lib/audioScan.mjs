@@ -18,7 +18,62 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { parseFile } from "music-metadata";
+import { execFileSync } from "node:child_process";
 import { ensureInside } from "../_shared.mjs";
+
+/**
+ * Estrae (e salva su disco) la prima immagine embedded nei tag ID3.
+ * Ritorna il path assoluto della cover salvata, o null se assente.
+ * Supporta JPEG (salvato direttamente) e PNG (convertito in JPEG via
+ * ImageMagick, perché il frontend accetta solo image/jpeg).
+ */
+export async function writeCover(meta, audioPath, coversDir, logger = DEFAULT_LOGGER) {
+  const pictures = meta.common.picture;
+  if (!Array.isArray(pictures) || pictures.length === 0) return null;
+  const pic = pictures[0];
+  if (!pic || !pic.data) return null;
+
+  // music-metadata v12 restituisce Uint8Array (o Buffer a seconda dei casi).
+  // Normalizziamo a Buffer per fs.writeFileSync.
+  const buf = Buffer.isBuffer(pic.data)
+    ? pic.data
+    : Buffer.from(pic.data);
+
+  // Cap ragionevole: 5 MB. Copertine più grandi sono sospette.
+  if (buf.length > 5 * 1024 * 1024) return null;
+  if (buf.length < 4) return null;
+
+  const isJpeg =
+    buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  const isPng =
+    buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+
+  if (!isJpeg && !isPng) return null;
+
+  const coverPath = coverPathFor(audioPath, coversDir);
+  ensureInside(coversDir, coverPath);
+
+  if (isJpeg) {
+    fs.writeFileSync(coverPath, buf);
+    return coverPath;
+  }
+
+  // PNG → JPEG via ImageMagick (se disponibile).
+  try {
+    const tmpPng = coverPath + ".png";
+    fs.writeFileSync(tmpPng, buf);
+    execFileSync("convert", [tmpPng, "-quality", "90", coverPath]);
+    fs.unlinkSync(tmpPng);
+    return coverPath;
+  } catch (err) {
+    logger.warn(
+      `  ⚠ conversione PNG→JPEG fallita per ${path.basename(audioPath)}: ${
+        err.message ?? err
+      }`,
+    );
+    return null;
+  }
+}
 
 /**
  * Logger con prefisso: `[scan] ...`, `[pirate-day] ...`.
@@ -139,17 +194,23 @@ export async function scanOne(filePath, { coversDir, logger = DEFAULT_LOGGER } =
  * UPSERT in blocco (idempotente: su riesecuzione non duplica).
  */
 export async function upsertTrack(prisma, data) {
+  const update = {
+    title: data.title,
+    artist: data.artist,
+    year: data.year,
+    genres: data.genres,
+    durationSeconds: data.durationSeconds,
+  };
+  // Non sovrascrivere la cover con null: se il file non ha una cover
+  // embedded (o non è JPEG), manteniamo quella già presente in DB
+  // (es. convertita manualmente) invece di cancellarla.
+  if (data.coverPath) {
+    update.coverPath = data.coverPath;
+  }
   return prisma.track.upsert({
     where: { filePath: data.filePath },
     create: data,
-    update: {
-      title: data.title,
-      artist: data.artist,
-      year: data.year,
-      genres: data.genres,
-      durationSeconds: data.durationSeconds,
-      coverPath: data.coverPath,
-    },
+    update,
   });
 }
 
