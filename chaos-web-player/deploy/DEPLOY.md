@@ -726,6 +726,41 @@ cPanel mostra i log dell'ultimo deploy. Cerca "Error". Cause comuni:
 
 cPanel → Setup Node.js App → "Open Logs" → cerca errori TypeScript/import.
 
+#### Top-level await nel backend (errore 503)
+
+**Sintomo**: dopo un deploy il sito risponde **503 Service Unavailable** e `/api/debug` non torna JSON. `stderr.log` mostra:
+
+```
+Error [ERR_REQUIRE_ASYNC_MODULE]: require() cannot be used on an ESM graph with top-level await.
+  From /usr/local/lsws/fcgi-bin/lsnode.js
+  Requiring .../backend/src/index.js
+```
+
+**Causa**: una modifica ha introdotto un `await` al livello superiore di un modulo ESM importato da `src/index.js` (es. `export const bootSha = await deployedCommitSha()`). Passenger avvia l'app con `require()` e `require()` su un grafo ESM con TLA **non parte**.
+
+**Fix**: rimuovere il top-level await. Prima (rotto) / dopo (funziona):
+
+```js
+// ROTTO: top-level await → Passenger non carica il modulo
+export const bootSha = await deployedCommitSha();
+
+// FUNZIONA: sincrono, nessun await al top level
+export function deployedCommitSha(cwd = process.cwd(), timeoutMs = 2000) { ... }
+export const bootSha = deployedCommitSha();
+```
+
+**Diagnostica in locale** (prima di pushare, dal backend):
+```bash
+node --experimental-print-required-tla -e "require('./src/index.js')"
+```
+Se non stampa errori TLA e l'unico fallimento è `JWT_SECRET non configurato` (normale in locale senza `.env`), il grafo ESM è pulito.
+
+**Diagnostica sul server**:
+```bash
+cat chaos-web-player/backend/stderr.log | tail -50
+```
+Cerca `ERR_REQUIRE_ASYNC_MODULE` e `Requiring .../src/index.js`.
+
 ### `/api/*` ritorna 404
 
 `.htaccess` non sta facendo il proxy. Verifica che `mod_proxy` sia attivo (chiedi supporto Namecheap).
