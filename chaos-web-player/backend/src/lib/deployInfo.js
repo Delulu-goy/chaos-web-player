@@ -15,12 +15,9 @@
 //   2. `git rev-parse --short HEAD` nella cartella dell'app
 //   3. null (git non disponibile / non è un clone)
 
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-
-const execFileAsync = promisify(execFile);
 
 /**
  * SHA del commit leggendo direttamente i file di `.git`, senza il binario
@@ -74,24 +71,34 @@ function readShaFromGitDir(cwd) {
 /**
  * SHA (breve) del commit attualmente in esecuzione.
  *
+ * SINCRONA per un vincolo di deploy: Phusion Passenger avvia l'app con
+ * `require()` (cfr. /usr/local/lsws/fcgi-bin/lsnode.js). `require()` su
+ * un grafo ESM con top-level await lancia ERR_REQUIRE_ASYNC_MODULE →
+ * l'app non parte e Passenger risponde 503. Perciò qui non può esserci
+ * nessun `await` al top level: il valore va calcolato in modo sincrono.
+ *
+ * `git` viene comunque provato per primo (con timeout), ma sotto Passenger
+ * non è nel PATH → l'exec fallisce subito e si passa ai file `.git`.
+ *
  * @param {string} [cwd] cartella da cui eseguire git (default: cwd del processo)
  * @param {number} [timeoutMs] timeout del comando git
- * @returns {Promise<{sha: string|null, source: string}>}
+ * @returns {{sha: string|null, source: string}}
  */
-export async function deployedCommitSha(cwd = process.cwd(), timeoutMs = 2000) {
+export function deployedCommitSha(cwd = process.cwd(), timeoutMs = 2000) {
   const fromEnv = (process.env.DEPLOY_SHA ?? "").trim();
   if (fromEnv) {
     return { sha: fromEnv, source: "env" };
   }
 
   try {
-    const { stdout } = await execFileAsync("git", ["rev-parse", "--short", "HEAD"], {
+    const stdout = execFileSync("git", ["rev-parse", "--short", "HEAD"], {
       cwd,
       timeout: timeoutMs,
       windowsHide: true,
-    });
-    const sha = stdout.trim();
-    if (sha) return { sha, source: "git" };
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    if (stdout) return { sha: stdout, source: "git" };
   } catch {
     // git non c'è nel PATH (caso Passenger) o la cartella non è un clone:
     // si prosegue con la lettura diretta dei file .git.
@@ -111,6 +118,10 @@ export async function deployedCommitSha(cwd = process.cwd(), timeoutMs = 2000) {
  *
  * Valutato all'import del modulo (quindi al boot, una volta sola).
  *
- * @type {Promise<{sha: string|null, source: string}>}
+ * NOTA: niente `await` qui — vedi la nota su `deployedCommitSha`: un
+ * top-level await renderebbe il grafo ESM non caricabile con `require()`
+ * da Passenger (503 all'avvio).
+ *
+ * @type {{sha: string|null, source: string}}
  */
-export const bootSha = await deployedCommitSha();
+export const bootSha = deployedCommitSha();
