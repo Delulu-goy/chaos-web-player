@@ -11,7 +11,7 @@ Web player on-demand per `radio.chaosroom.online`: PWA installabile, auth con co
 | Routing | React Router v7 (9 route) |
 | State | Zustand 5 (auth, player, favorites, notifications, toast) |
 | Stile | Tailwind CSS **v3.4.17 (pinnato — non usare v4)**, `lucide-react`, `@fontsource/source-code-pro` |
-| PWA | `vite-plugin-pwa` (service worker con `registerType: "autoUpdate"`) |
+| PWA | `vite-plugin-pwa` (service worker con `registerType: "prompt"` — vedi [PWA e aggiornamenti](#pwa-e-aggiornamenti)) |
 
 ## Comandi
 
@@ -29,13 +29,13 @@ npm run lint      # oxlint
 
 ```
 src/
-├── App.tsx                 # Router + wrapper: AuthBootstrap > AudioEngineMount > NotifierMount > FavoritesMount
+├── App.tsx                 # Router + wrapper: AuthBootstrap > VersionGuard > AudioEngineMount > LibrarySyncMount > NotifierMount > FavoritesMount
 ├── audio/useAudioEngine.ts # motore audio: singleton <audio>, Media Session, seek, preload
-├── components/             # AppShell, Header, BottomNav, TrackListItem, Waveform, FavoriteButton, …
+├── components/             # AppShell, Header, BottomNav, TrackListItem, Waveform, FavoriteButton, VersionGuard, …
 ├── features/               # una cartella per pagina: player, playlist, favorites, notifications, pirate-day, auth
 ├── hooks/                  # useTrackWaveform
-├── lib/                    # api.ts (wrapper fetch), media.ts (URL), format.ts, throttledStorage.ts
-├── store/                  # Zustand: auth, player, favorites, notifications, toast
+├── lib/                    # api.ts (wrapper fetch), media.ts (URL), format.ts, throttledStorage.ts, queueSync.ts, contract.ts, versionCheck.ts, swUpdate.ts
+├── store/                  # Zustand: auth, player, favorites, notifications, library, version, toast
 └── types/api.ts            # contratti dei dati del backend
 ```
 
@@ -153,6 +153,63 @@ aggiornato (payload senza il flag), la UI continua a non offrire il cuore.
 `playerStore` persiste lo stato con `version: 2`: la migrazione scarta la coda
 salvata dalla v1 (che non aveva `queueSource`), altrimenti dopo un upgrade
 il player mostrerebbe cuori su brani non preferitabili.
+
+## PWA e aggiornamenti
+
+Il service worker è in modalità **`prompt`**, non `autoUpdate`.
+
+Con `autoUpdate` il plugin mette `skipWaiting` + `clientsClaim` nel SW e
+registra senza alcun callback: il nuovo SW **si rimpiazza in silenzio**
+sulla sessione aperta e la pagina continua a girare il bundle **vecchio**
+per sempre (finché l'utente non ricarica a mano). È la causa diretta dello
+skew tra frontend e backend: l'utente non riceve mai le correzioni.
+
+Con `prompt` il nuovo SW resta in stato `waiting` finché l'app non lo
+attiva esplicitamente. Il flusso è:
+
+```
+GET /api/version  →  il server dichiara un contratto diverso dal bundle
+   ↓
+registration.update()  →  il browser scarica il nuovo sw.js
+   ↓
+SKIP_WAITING           →  il SW in waiting si attiva
+   ↓
+controllerchange       →  il nuovo SW prende il controllo
+   ↓
+location.reload()      →  il reload serve il bundle NUOVO
+```
+
+> Il reload **deve** aspettare `controllerchange`: ricaricando prima, il
+> reload verrebbe servito dal vecchio SW → l'utente resterebbe con il
+> bundle vecchio.
+
+Chi decide **quando** ricaricare è `components/VersionGuard.tsx`:
+
+- il bundle è vecchio (`server-newer`) → si aggiorna il SW e si ricarica,
+  ma **solo quando l'utente non sta ascoltando** (o dopo 10 minuti, se
+  l'utente non mette mai in pausa): mai si interrompe un brano;
+- il server è vecchio (`server-older`, deploy in corso) → **non** si
+  ricarica (riloaderemmo lo stesso bundle): banner "Aggiornamento del
+  server in corso" e retry ogni 10s.
+
+Tre guardie anti-loop: una volta per contratto
+(`sessionStorage["chaos:reload-for"]`), cooldown di 60s, e il reload
+avviene solo se il SW è stato aggiornato con successo.
+
+Dettagli: [`docs/sync.md`](../docs/sync.md).
+
+## Libreria e coda: una sola copia
+
+`store/libraryStore.ts` è l'unica copia della show list, dell'edizione
+Pirate Day attiva e della libreria fisica. Prima ne esistevano **tre**,
+una per pagina (`PlayerPage`, `PlaylistPage`, `FavoritesPage`), tutte
+congelate al mount e quindi divergenti tra loro e dal server.
+
+Il sync interroga il token di revisione del backend
+(`GET /api/library/revision`): se è cambiato ricarica e **riconcilia la
+coda** per id (`lib/queueSync.ts`), così un brano cancellato esce dalla
+coda e un titolo cambiato si aggiorna. Dettagli:
+[`docs/sync.md`](../docs/sync.md).
 
 ## Deploy
 

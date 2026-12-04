@@ -15,7 +15,8 @@ import helmet from "helmet";
 
 import { errorHandler } from "./middleware/error.js";
 import { probeTools } from "./diagnostics.js";
-import { deployedCommitSha } from "./lib/deployInfo.js";
+import { bootSha } from "./lib/deployInfo.js";
+import { API_CONTRACT, CONTRACT_HEADER } from "./lib/contract.js";
 
 import authRoutes from "./routes/auth.routes.js";
 import tracksRoutes from "./routes/tracks.routes.js";
@@ -23,9 +24,14 @@ import favoritesRoutes from "./routes/favorites.routes.js";
 import playlistsRoutes from "./routes/playlists.routes.js";
 import notificationsRoutes from "./routes/notifications.routes.js";
 import avatarsRoutes from "./routes/avatars.routes.js";
+import libraryRoutes from "./routes/library.routes.js";
 
 const app = express();
 const PORT = parseInt(process.env.PORT ?? "3001", 10);
+
+// Momento del boot: dichiarato da /api/version e congelato per tutta la
+// vita del processo (come il contratto API e lo SHA del commit).
+const BOOT_TIME = new Date().toISOString();
 
 console.log("[chaos-radio] Boot v2026-10-12-FINAL-FIX pid=" + process.pid + " node=" + process.version);
 
@@ -36,16 +42,28 @@ console.log("[chaos-radio] Boot v2026-10-12-FINAL-FIX pid=" + process.pid + " no
 const tools = probeTools();
 console.log("[chaos-radio] tools: " + JSON.stringify(tools));
 
-// SHA del commit in esecuzione: calcolato una volta sola e riusato da
-// /api/debug (l'endpoint è pubblico e chiamato spesso durante i deploy:
-// non ha senso lanciare `git` a ogni richiesta).
-let gitInfoPromise = null;
-function gitInfo() {
-  gitInfoPromise ??= deployedCommitSha();
-  return gitInfoPromise;
-}
+console.log(
+  "[chaos-radio] contract=" + API_CONTRACT + " bootSha=" + (bootSha.sha ?? "null") + " (" + bootSha.source + ")",
+);
+
+// Header di contratto su OGNI risposta /api/* (incluse 404 e 500).
+//
+// Il frontend lo confronta con il contratto baked nel bundle: se il
+// bundle è più vecchio del server → il client ricarica; se il bundle è
+// più nuovo del server → il deploy è ancora in corso e il client avvisa
+// l'utente invece di mostrargli un errore.
+// Va registrato PRIMA delle rotte, così vale per tutte.
+app.use("/api", (req, res, next) => {
+  res.setHeader(CONTRACT_HEADER, String(API_CONTRACT));
+  next();
+});
 
 // Debug endpoint: ci dice esattamente cosa sta girando
+//
+// `git` usa lo snapshot AL BOOT (bootSha), non una lettura a richiesta:
+// dopo un `git pull` il `.git` su disco è già quello nuovo, ma il
+// processo continua a eseguire il codice vecchio. Dichiarare il commit
+// nuovo sarebbe una bugia proprio nel momento in cui il debug serve.
 app.get("/api/debug", async (req, res) => {
   res.json({
     pid: process.pid,
@@ -53,7 +71,7 @@ app.get("/api/debug", async (req, res) => {
     uptime: process.uptime(),
     // Quale commit sta girando: se non coincide con l'ultimo pushato,
     // il deploy non ha aggiornato il backend (vedi deploy/DEPLOY.md).
-    git: await gitInfo(),
+    git: bootSha,
     env_check: {
       DB_HOST: process.env.DB_HOST ?? "MISSING",
       DB_USER: process.env.DB_USER ?? "MISSING",
@@ -103,6 +121,26 @@ app.get("/api/health", (req, res) => {
   res.json({ status: "ok", timestamp: new Date().toISOString() });
 });
 
+// GET /api/version — PUBBLICO, chiamabile anche da un client non loggato.
+//
+// Dichiara "che linguaggio parlo" (il contratto API) e "che codice gira"
+// (lo SHA del commit in esecuzione, congelato al boot). Il frontend lo
+// confronta con il contratto baked nel proprio bundle:
+//
+//   server > bundle → il MIO bundle è vecchio → aggiornamento + reload
+//   server < bundle → il SERVER è vecchio → "aggiornamento in corso"
+//
+// Nota: sta PRIMA di qualunque auth, così la schermata di login può
+// già accorgersi di essere vecchia.
+app.get("/api/version", (req, res) => {
+  res.json({
+    contract: API_CONTRACT,
+    build: { sha: bootSha.sha, source: bootSha.source },
+    bootedAt: BOOT_TIME,
+    uptime: Math.round(process.uptime()),
+  });
+});
+
 // Auth routes — il rate limit è applicato per-route in auth.routes.js
 // (solo su /login e /register, NON su /me e /logout, altrimenti hydrate rompe la sessione)
 app.use("/api/auth", authRoutes);
@@ -112,6 +150,10 @@ app.use("/api/tracks", tracksRoutes);
 app.use("/api/favorites", favoritesRoutes);
 app.use("/api/playlists", playlistsRoutes);
 app.use("/api/notifications", notificationsRoutes);
+
+// Token di revisione della libreria (auth-gated come /api/tracks):
+// il client lo interroga ogni 60s e ricarica la libreria solo se è cambiato.
+app.use("/api/library", libraryRoutes);
 
 // Avatar del curatore (Pirate Day) — rotta PUBBLICA.
 // Va montata prima del catch-all /api: serve i file in private/avatars/

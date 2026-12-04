@@ -25,23 +25,66 @@
 # tree (i pull successivi fallirebbero con "local changes would be
 # overwritten") e consuma 1-2 minuti di RAM scarso su Stellar.
 # Regola: si builda e committa il dist in locale, poi si pusha.
+#
+# ── Deploy e skew (bundle nuovo / backend vecchio) ─────────────────────
+#
+# Il `git pull` di cPanel AVVIENE PRIMA di questo file: quando la pipeline
+# parte, il `frontend/dist` NUOVO è già su disco, ma il backend in memoria
+# gira ancora il codice VECCHIO. Express serve il bundle nuovo (lo legge da
+# disco a ogni richiesta) con il backend vecchio: un client che ricarica in
+# quel momento ha un bundle che parla un contratto che il server non
+# conosce.
+#
+# Livello 1 — il client se ne accorge (frontend/src/components/VersionGuard.tsx):
+# il bundle dichiara il contratto N+1, il server vecchio dichiara N → il
+# client vede "server-older" → banner "Aggiornamento del server in corso"
+# e NON ricarica (riloaderemmo lo stesso bundle). Quando il backend riparte
+# il contratto torna N+1 → il banner sparisce. Nessun errore visibile.
+#
+# Livello 2 — eliminare la finestra (release directory servita in modo
+# atomico): invasivo (servono una directory versionata, un `express.static`
+# parametrizzato e un rollback manuale) e NON applicato: il Livello 1
+# rende la finestra inoffensiva. Vedi plans/skew-libreria-e-deploy.md §6.
+#
+# Quello che questo file FA per ridurre la finestra: il restart avviene
+# appena le dipendenze e le migration sono pronte, PRIMA di qualunque
+# operazione cosmetica. `npm install` e `prisma generate` devono girare
+# PRIMA del restart, altrimenti il backend riparte con dipendenze mancanti.
 
 ---
+# ── Nota sul quoting dei task ──────────────────────────────────────────
+#
+# In YAML un task scalare NON quotato che contiene ": " (doppia
+# punto + spazio) viene parsed come MAPPA, non come stringa:
+#
+#   - npm install --production || echo "[deploy] fallito: si prosegue"
+#   → { 'npm install --production || echo "[deploy] fallito': 'si prosegue' }
+#
+# cPanel si aspetta una LISTA DI STRINGHE: i task scritti così non
+# arrivano al shell come comandi. I task che contengono ": " sono
+# quindi scritti con lo scalare a blocco `>-`, che produce la stringa
+# esatta. (Verifica: `node -e "..."` con il parser YAML → ogni task
+# deve essere typeof "string".)
 deployment:
   tasks:
     # Setup paths (adattare tuouser al proprio username cPanel)
     - export DEPLOY_ROOT=/home/$CPANEL_USER/radio.chaosroom.online
     - export SOURCE_ROOT=$DEPLOY_ROOT/chaos-web-player
 
-    # ── Backend ────────────────────────────────
+    # ── Backend: dipendenze e schema ─────────
+    # (prima del restart: il backend non può ripartire senza)
     - cd $SOURCE_ROOT/backend
-    - echo "[deploy] ffmpeg: $(which ffmpeg 2>/dev/null || echo 'non installato')"
+    - >-
+      echo "[deploy] ffmpeg: $(which ffmpeg 2>/dev/null || echo 'non installato')"
     - echo "[deploy] installing backend dependencies..."
-    - npm install --production || echo "[deploy] npm install fallito: si prosegue con le dipendenze già presenti"
+    - >-
+      npm install --production || echo "[deploy] npm install fallito: si prosegue con le dipendenze già presenti"
     - echo "[deploy] generating Prisma client..."
-    - npx prisma generate || echo "[deploy] prisma generate non eseguibile su Stellar: si usa il client committato in generated/prisma/"
+    - >-
+      npx prisma generate || echo "[deploy] prisma generate non eseguibile su Stellar: si usa il client committato in generated/prisma/"
     - echo "[deploy] running migrations..."
-    - npx prisma migrate deploy || echo "[deploy] prisma migrate deploy non eseguibile su Stellar: le migration si applicano da phpMyAdmin"
+    - >-
+      npx prisma migrate deploy || echo "[deploy] prisma migrate deploy non eseguibile su Stellar: le migration si applicano da phpMyAdmin"
     - echo "[deploy] ensuring private dirs exist..."
     - mkdir -p $SOURCE_ROOT/backend/private/audio
     - mkdir -p $SOURCE_ROOT/backend/private/covers
@@ -49,18 +92,31 @@ deployment:
     - mkdir -p $SOURCE_ROOT/backend/private/avatars
     - mkdir -p $SOURCE_ROOT/backend/logs
 
-    # ── Frontend (dist committato, non ricostruito) ──────────────────
-    - cd $SOURCE_ROOT/frontend
-    - echo "[deploy] frontend bundle servito: $(ls dist/assets/index-*.js 2>/dev/null | head -1)"
-    - echo "[deploy] (il dist è committato nel repo: non viene ricostruito qui)"
-
     # ── Restart Node app ───────────────────────
     # Phusion Passenger (Stellar) ricarica il processo quando vede
     # tmp/restart.txt nell'APPLICATION ROOT. Il marker nel document root
     # viene toccato comunque, per coprire le convenzioni alternative.
+    #
+    # Il restart sta QUI, appena il backend è pronto: il `dist` nuovo è
+    # già su disco dal `git pull` e servirebbe con il backend vecchio
+    # durante tutta la pipeline. Restartando subito, la finestra in cui
+    # il bundle nuovo incontra il backend vecchio si riduce a pochi
+    # secondi invece di minuti. Il Livello 1 (client) copre comunque
+    # quei pochi secondi: l'utente vede "Aggiornamento del server in
+    # corso", non un errore.
     - mkdir -p $DEPLOY_ROOT/tmp
     - mkdir -p $SOURCE_ROOT/backend/tmp
     - touch $DEPLOY_ROOT/tmp/restart.txt
     - touch $SOURCE_ROOT/backend/tmp/restart.txt
     - echo "[deploy] ✓ Deploy complete. Node app restart triggered."
-    - echo "[deploy] verifica: curl -s https://radio.chaosroom.online/api/debug (campo git.sha = commit in esecuzione)"
+    - >-
+      echo "[deploy] verifica: curl -s https://radio.chaosroom.online/api/version (contract + build.sha = commit in esecuzione)"
+
+    # ── Frontend (dist committato, non ricostruito) ──────────────────
+    # Dopo il restart: sono solo due echo, ma il backend è già stato
+    # ricaricato con il codice nuovo.
+    - cd $SOURCE_ROOT/frontend
+    - >-
+      echo "[deploy] frontend bundle servito: $(ls dist/assets/index-*.js 2>/dev/null | head -1)"
+    - >-
+      echo "[deploy] (il dist è committato nel repo: non viene ricostruito qui)"

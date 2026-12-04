@@ -68,7 +68,8 @@ const logger = makeLogger("scan");
 const prisma = makePrisma();
 
 /**
- * Rimuove cover orfane (file .jpg in COVERS_DIR non più referenziati da nessun track).
+ * Rimuove cover orfane (file cover-* in COVERS_DIR non più referenziati
+ * da nessun track: .jpg e .png).
  * Best-effort: errori di unlink sono ignorati.
  */
 async function cleanOrphanCovers(usedCoverSet) {

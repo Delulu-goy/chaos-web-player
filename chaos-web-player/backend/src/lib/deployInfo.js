@@ -102,3 +102,15 @@ export async function deployedCommitSha(cwd = process.cwd(), timeoutMs = 2000) {
 
   return { sha: null, source: "none" };
 }
+
+/**
+ * Snapshot al boot: dopo un `git pull` il `.git` su disco cambia, ma il
+ * processo continua a girare con il codice di prima. Leggere lo SHA a
+ * richiesta farebbe dichiarare il commit NUOVO mentre gira il codice
+ * VECCHIO — il debug mentirebbe proprio nel momento in cui serve.
+ *
+ * Valutato all'import del modulo (quindi al boot, una volta sola).
+ *
+ * @type {Promise<{sha: string|null, source: string}>}
+ */
+export const bootSha = await deployedCommitSha();

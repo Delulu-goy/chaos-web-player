@@ -19,6 +19,7 @@ import {
   buildShuffledQueue,
   sameOrder,
 } from "../lib/shuffle";
+import type { ReconcileResult } from "../lib/queueSync";
 import type { QueueSource, Track } from "../types/api";
 
 const PLAYER_STORAGE_KEY = "chaos-radio-player";
@@ -96,6 +97,13 @@ interface PlayerState {
   setPlaying: (b: boolean) => void;
   next: () => void;
   prev: () => void;
+  /**
+   * Applica il risultato della riconciliazione con la libreria.
+   *
+   * La funzione PURA che produce il risultato è `lib/queueSync.ts`:
+   * qui dentro ci mettiamo solo le conseguenze sul player.
+   */
+  reconcileQueue: (result: ReconcileResult) => void;
   setProgress: (p: number) => void;
   setMuted: (b: boolean) => void;
   setVolume: (v: number) => void;
@@ -229,6 +237,80 @@ export const usePlayerStore = create<PlayerState>()(
       // Forma funzionale: legge lo stato più recente senza passare per get(),
       // che può essere stale se più azioni sono accodate nello stesso tick.
       toggle: () => set((s) => ({ isPlaying: !s.isPlaying })),
+
+      // ── Riconciliazione con la libreria ─────────────────────────────
+      //
+      // Applica il risultato di `lib/queueSync.ts`. Tre conseguenze:
+      //
+      //  1. lo shuffle viene SPENTO se la coda è cambiata: lo shuffle è
+      //     una permutazione dei brani GIÀ in coda, quindi se la coda
+      //     cambia sotto i piedi la permutazione non vale più.
+      //     Riallineare lo shuffle significherebbe rimescolare la coda
+      //     mentre l'utente ascolta → sgradito. (Come fa già `setQueue`
+      //     quando la coda è nuova.)
+      //
+      //  2. `shuffleHistory` contiene INDICI nella coda, non id: se la
+      //     coda viene ricostruita gli indici non valgono più → vanno
+      //     azzerati insieme allo shuffle.
+      //
+      //  3. `progress` viene azzerato SOLO se il brano in play è cambiato:
+      //     `useAudioEngine` legge `progress` al momento del cambio traccia
+      //     per il restore, quindi azzerarlo nella stessa `set()` fa in
+      //     modo che il brano nuovo parta dall'inizio e non dalla
+      //     posizione del brano precedente.
+      reconcileQueue: (result) =>
+        set((s) => {
+          const queueChanged = result.added > 0 || result.removed > 0;
+          const currentChanged = result.currentTrack?.id !== s.currentTrack?.id;
+
+          const shuffleReset = queueChanged
+            ? { isShuffled: false, shuffleBaseOrder: null, shuffleHistory: [] }
+            : {};
+
+          // Solo metadati freschi: la coda è identica, nient'altro da fare.
+          if (!queueChanged && !currentChanged) {
+            return {
+              ...shuffleReset,
+              queue: result.queue,
+              queueIndex: result.queueIndex,
+              currentTrack: result.currentTrack,
+            };
+          }
+
+          // Il brano in play è sparito → avanza al successivo valido.
+          if (result.currentTrackMissing) {
+            if (result.queue.length > 0) {
+              return {
+                ...shuffleReset,
+                queue: result.queue,
+                queueIndex: 0,
+                currentTrack: result.queue[0],
+                progress: 0,
+                // Il brano sparito non può più suonare: si mette subito il
+                // successivo, così l'utente sente un brano invece del
+                // silenzio. Se il player era in pausa, resta in pausa
+                // (niente audio automatico non richiesto).
+                isPlaying: s.isPlaying,
+              };
+            }
+            return {
+              ...shuffleReset,
+              queue: [],
+              queueIndex: -1,
+              currentTrack: null,
+              progress: 0,
+              isPlaying: false,
+            };
+          }
+
+          return {
+            ...shuffleReset,
+            queue: result.queue,
+            queueIndex: result.queueIndex,
+            currentTrack: result.currentTrack,
+            ...(currentChanged ? { progress: 0 } : {}),
+          };
+        }),
 
       setPlaying: (b) => set({ isPlaying: b }),
 

@@ -6,10 +6,12 @@ import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { useAuthStore } from "./store/authStore";
 import { useNotificationsStore } from "./store/notificationsStore";
 import { useFavoritesStore } from "./store/favoritesStore";
+import { useLibraryStore } from "./store/libraryStore";
 import { useAudioEngine } from "./audio/useAudioEngine";
 import { toast } from "./store/toastStore";
 import ProtectedRoute from "./components/ProtectedRoute";
 import ToastHost from "./components/ui/ToastHost";
+import VersionGuard from "./components/VersionGuard";
 
 import LoginPage from "./features/auth/LoginPage";
 import RegisterPage from "./features/auth/RegisterPage";
@@ -24,65 +26,70 @@ export default function App() {
   return (
     <BrowserRouter>
       <AuthBootstrap>
+        {/* Controllo del contratto API: parte PRIMA del login, perché
+            il bundle può essere vecchio già alla schermata di login. */}
+        <VersionGuard />
         <AudioEngineMount>
-          <NotifierMount>
-            <FavoritesMount>
-              <Routes>
-                {/* Public */}
-                <Route path="/login" element={<LoginPage />} />
-                <Route path="/register" element={<RegisterPage />} />
+          <LibrarySyncMount>
+            <NotifierMount>
+              <FavoritesMount>
+                <Routes>
+                  {/* Public */}
+                  <Route path="/login" element={<LoginPage />} />
+                  <Route path="/register" element={<RegisterPage />} />
 
-                {/* Protected */}
-                <Route
-                  path="/player"
-                  element={
-                    <ProtectedRoute>
-                      <PlayerPage />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/playlist"
-                  element={
-                    <ProtectedRoute>
-                      <PlaylistPage />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/favorites"
-                  element={
-                    <ProtectedRoute>
-                      <FavoritesPage />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/pirate-day"
-                  element={
-                    <ProtectedRoute>
-                      <PirateDayPage />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/notifications"
-                  element={
-                    <ProtectedRoute>
-                      <NotificationsPage />
-                    </ProtectedRoute>
-                  }
-                />
+                  {/* Protected */}
+                  <Route
+                    path="/player"
+                    element={
+                      <ProtectedRoute>
+                        <PlayerPage />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/playlist"
+                    element={
+                      <ProtectedRoute>
+                        <PlaylistPage />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/favorites"
+                    element={
+                      <ProtectedRoute>
+                        <FavoritesPage />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/pirate-day"
+                    element={
+                      <ProtectedRoute>
+                        <PirateDayPage />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/notifications"
+                    element={
+                      <ProtectedRoute>
+                        <NotificationsPage />
+                      </ProtectedRoute>
+                    }
+                  />
 
-                {/* Default → player (auth guard farà redirect a /login) */}
-                <Route path="/" element={<Navigate to="/player" replace />} />
+                  {/* Default → player (auth guard farà redirect a /login) */}
+                  <Route path="/" element={<Navigate to="/player" replace />} />
 
-                {/* 404 */}
-                <Route path="*" element={<NotFoundPage />} />
-              </Routes>
-              <ToastHost />
-            </FavoritesMount>
-          </NotifierMount>
+                  {/* 404 */}
+                  <Route path="*" element={<NotFoundPage />} />
+                </Routes>
+                <ToastHost />
+              </FavoritesMount>
+            </NotifierMount>
+          </LibrarySyncMount>
         </AudioEngineMount>
       </AuthBootstrap>
     </BrowserRouter>
@@ -112,6 +119,64 @@ function AuthBootstrap({ children }: { children: React.ReactNode }) {
  */
 function AudioEngineMount({ children }: { children: React.ReactNode }) {
   useAudioEngine();
+  return <>{children}</>;
+}
+
+/**
+ * Tiene allineata la libreria con il server.
+ *
+ * Il `libraryStore` è l'unica copia della show list (prima ne esistevano
+ * tre, una per pagina, tutte congelate al mount). Il sync interroga il
+ * token di revisione del backend: se è cambiato ricarica la libreria e
+ * riconcilia la coda del player.
+ *
+ * Polling ogni 60s + refetch immediato quando l'utente torna sulla tab:
+ * un utente che riapre l'app dopo un'ora deve vedere la libreria
+ * aggiornata subito, non dopo un minuto.
+ *
+ * Solo se l'utente è loggato: il token di revisione è auth-gated come
+ * `/api/tracks`.
+ */
+function LibrarySyncMount({ children }: { children: React.ReactNode }) {
+  const user = useAuthStore((s) => s.user);
+  const sync = useLibraryStore((s) => s.sync);
+  const resetLibrary = useLibraryStore((s) => s.reset);
+
+  // Fetch iniziale al login (e reset al logout: la libreria è privata).
+  useEffect(() => {
+    if (user) {
+      void sync();
+    } else {
+      resetLibrary();
+    }
+  }, [user, sync, resetLibrary]);
+
+  // Polling: ogni 60s si riverifica il token di revisione. La richiesta
+  // è minuscola: se la libreria non è cambiata non viene scaricato nulla.
+  useEffect(() => {
+    if (!user) return;
+    const id = window.setInterval(() => {
+      void sync();
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, [user, sync]);
+
+  // Refetch quando l'utente torna sull'app (visibility/focus).
+  useEffect(() => {
+    if (!user) return;
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        void sync();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [user, sync]);
+
   return <>{children}</>;
 }
 

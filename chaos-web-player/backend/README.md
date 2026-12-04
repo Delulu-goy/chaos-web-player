@@ -93,6 +93,7 @@ Base: `/api`. Tutti richiedono autenticazione (cookie `token` httpOnly) tranne:
 - `POST /api/auth/register`
 - `POST /api/auth/login`
 - `GET /api/health` (pubblico: stato del processo)
+- `GET /api/version` (pubblico: contratto API, build in esecuzione, boot time)
 - `GET /api/debug` (pubblico: processo, env check, `git.sha`, strumenti di sistema)
 - `GET /api/avatars/:file` (pubblico: avatar del curatore del Pirate Day)
 
@@ -100,6 +101,74 @@ Base: `/api`. Tutti richiedono autenticazione (cookie `token` httpOnly) tranne:
 > **lunghezza** del JWT secret (non il valore). È una diagnostica utile
 > (serve a capire quale codice sta girando), ma è information disclosure:
 > da proteggere se il dominio diventa pubblico per davvero.
+
+### Header `X-Chaos-Contract`
+
+**Ogni** risposta `/api/*` (inclusi 404 e 500) porta l'header:
+
+```
+X-Chaos-Contract: 1
+```
+
+Il valore è il contratto API dichiarato dal processo, **congelato al boot**
+(vedi `src/lib/contract.js` e la sezione "Contratto API e skew" più in
+basso). Il frontend lo confronta con il contratto baked nel proprio bundle:
+è così che un utente connesso scopre che il bundle è vecchio (e si
+ricarica) o che il server è vecchio (e gli si dice "aggiornamento in
+corso").
+
+### Contratto API e skew
+
+`chaos-web-player/contract.json` è la **fonte unica** del contratto API:
+
+```json
+{ "apiContract": 1 }
+```
+
+- **Regola di bumping**: si alza il numero solo per i cambiamenti che
+  possono rompere un client più vecchio (campo rinominato/rimosso,
+  endpoint cambiato, semantica diversa). Un endpoint nuovo o un campo
+  nuovo *opzionale* **non** richiedono il bump: altrimenti ogni deploy
+  farebbe ricaricare tutti gli utenti connessi.
+- Il **backend** lo legge in modo sincrono **al boot** (`src/lib/contract.js`)
+  e lo espone nell'header `X-Chaos-Contract` e in `GET /api/version`. Non
+  cambia mai a runtime, nemmeno dopo un `git pull` che sostituisce il file
+  su disco: il processo in esecuzione dichiara il *proprio* contratto.
+- Anche lo **SHA del commit** è congelato al boot (`bootSha` in
+  `src/lib/deployInfo.js`): dopo un `git pull` il `.git` su disco è già
+  quello nuovo, ma il processo continua a girare con il codice vecchio.
+  Leggerlo a richiesta farebbe dichiarare il commit nuovo mentre gira il
+  vecchio — il debug mentirebbe proprio quando serve.
+- Il **frontend** lo bakea nel bundle (`frontend/src/lib/contract.ts`, via
+  la `define` di `vite.config.ts`) e lo confronta con quello del server
+  (`frontend/src/components/VersionGuard.tsx`).
+
+Diagnostica rapida:
+
+```bash
+curl -s https://radio.chaosroom.online/api/version
+# → {"contract":1,"build":{"sha":"ca4a815","source":"git"},"bootedAt":"…","uptime":123}
+```
+
+Se `contract` del server ≠ contratto del bundle, l'utente vedrà un banner
+("Aggiornamento del server in corso" / "Aggiornamento dell'app in corso"),
+non un errore. Vedi `docs/sync.md`.
+
+### Versione e revisione
+
+```
+GET /api/version                   (pubblico) → 200 { contract, build: {sha, source}, bootedAt, uptime }
+GET /api/library/revision          (auth)     → 200 { revision: "<32 hex>" }
+```
+
+`GET /api/library/revision` restituisce un token di revisione della
+libreria: l'hash del **contenuto semantico** di `tracks`,
+`playlist_items` e `playlists` (non dei timestamp: `upsertTrack` aggiorna
+i metadati senza toccare `addedAt`). Il client lo interroga ogni 60s e
+ricarica la libreria solo se il token è cambiato. Il token è calcolato al
+volo con una cache in-process di 30s: una query ogni 30s indipendentemente
+dal numero di client connessi. Nessuna modifica allo schema del DB
+(invariante I10).
 
 ### Contratto `Track`
 
@@ -112,7 +181,7 @@ Ogni brano esposto dalle API (`/api/tracks`, `/api/playlists/*`,
   "title": "Fetish For Sampling",
   "artist": "Marco Hack",
   "filePath": "/…/private/audio/pirate-day/01 - ….mp3",
-  "coverPath": "/…/private/covers/cover-….jpg",
+  "coverPath": "/…/private/covers/cover-….jpg",   // .jpg oppure .png (vedi sotto)
   "addedAt": "2026-11-13T22:35:53.407Z",
   "favoriteable": false        // ← false = il brano NON è preferitabile
 }
@@ -132,7 +201,7 @@ preferitabili, invariante I3).
 GET /api/tracks                    (auth) → 200 [Track] ordinati per addedAt desc
 GET /api/tracks/:id                (auth) → 200 Track | 404
 GET /api/tracks/:id/stream         (auth) → 200 audio/mpeg, Range supportato → 206
-GET /api/tracks/:id/cover          (auth) → 200 image/jpeg | 404
+GET /api/tracks/:id/cover          (auth) → 200 image/jpeg | image/png | 404
 GET /api/tracks/:id/waveform       (auth) → 200 { waveform: "<base64>" } | 404
 ```
 
@@ -324,6 +393,36 @@ Env opzionali:
 - `SCAN_BATCH_SIZE` (default: 20) — file processati in parallelo per batch
 - `WAVEFORMS_DIR` (default: `private/waveforms`) — dove salvare i picchi delle waveform
 - `WAVEFORM_TIMEOUT_MS` (default: 60000) — timeout per brano durante il calcolo della waveform
+
+### Le cover
+
+La cover embedded nel tag ID3 viene salvata in `COVERS_DIR` con un nome
+derivato dall'hash del path audio (`cover-<hash>.jpg`).
+
+**Il formato segue il file reale, non viene forzato**:
+
+| Sorgente | Cosa viene salvato | Content-Type servito |
+|---|---|---|
+| JPEG | `cover-<hash>.jpg` | `image/jpeg` |
+| PNG | `cover-<hash>.jpg` **se** sull'host c'è ImageMagick (più leggero da servire) | `image/jpeg` |
+| PNG | `cover-<hash>.png` **altrimenti** | `image/png` |
+
+Il Content-Type lo mette `res.sendFile` in base all'estensione, quindi
+l'API serve sempre il tipo giusto. Il frontend non guarda mai il path
+(usa sempre `/api/tracks/:id/cover`), quindi i due casi sono equivalenti
+lato UI.
+
+ImageMagick **non è un requisito**: su Stellar non è installato, e la
+conversione PNG→JPEG è solo un'ottimizzazione (un JPEG da ~100 KB contro
+un PNG da ~1 MB, servito a ogni client). Senza convertitore la cover PNG
+viene comunque salvata e servita. Il convertitore viene cercato **una
+volta sola** per host (`magick`, poi `convert`) e i temporanei vanno in
+`os.tmpdir()`, mai nella cartella delle cover.
+
+> Attenzione: il comando `convert` su **Windows** non è ImageMagick, è il
+> convertitore FAT→NTFS di sistema (`C:\Windows\System32\convert.exe`).
+> Per questo la sonda usa `convert -version` (che quel programma
+> rifiuta) e non si fida del nome del binario.
 
 Lo script è idempotente: rieseguendolo non duplica righe (UPSERT su `file_path`) e cancella i track orfani (file presenti in DB ma non più su disco). Vedere `scripts/README.md` per i dettagli.
 

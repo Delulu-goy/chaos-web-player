@@ -6,7 +6,7 @@
 // la libreria: la coda è sempre show list OPPURE pirate day, mai una
 // miscela (invariante I5).
 
-import { useEffect, useState, useMemo } from "react";
+import { useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Shuffle,
@@ -29,11 +29,11 @@ import Waveform from "../../components/Waveform";
 import { usePlayerStore } from "../../store/playerStore";
 import type { QueueSource } from "../../store/playerStore";
 import { useNotificationsStore } from "../../store/notificationsStore";
-import { api, ApiError } from "../../lib/api";
+import { useLibraryStore } from "../../store/libraryStore";
 import { formatTime } from "../../lib/format";
 import { useTrackWaveform } from "../../hooks/useTrackWaveform";
 import { seekAudio } from "../../audio/useAudioEngine";
-import type { ShowListResponse, Track } from "../../types/api";
+import type { Track } from "../../types/api";
 
 // Barre decorative di fallback: usate solo quando il brano non ha ancora
 // la waveform reale (non ancora calcolata lato server).
@@ -75,57 +75,19 @@ export default function PlayerPage() {
   // il player mostra le barre decorative di fallback.
   const waveformPeaks = useTrackWaveform(currentTrack?.id ?? null);
 
-  // Libreria fisica (`/tracks`): serve SOLO per validare che il brano
-  // ripristinato dal localStorage esista ancora. Endpoint invariato:
-  // include anche i brani del pirate day (escluderli farebbe resettare
-  // la coda a un utente che sta ascoltando proprio quelli).
-  const [library, setLibrary] = useState<Track[] | null>(null);
-  // Show list: la coda di default quando lo store non ha una coda.
-  const [showList, setShowList] = useState<Track[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const loadTracks = () => {
-    setError(null);
-    setLibrary(null);
-    setShowList(null);
-    Promise.all([
-      api.get<Track[]>("/tracks"),
-      api.get<ShowListResponse>("/playlists/show-list"),
-    ])
-      .then(([lib, sl]) => {
-        setLibrary(lib);
-        setShowList(sl.items);
-
-        // Lo stato persistito può contenere un brano che non è più in
-        // libreria (scan/seed lo hanno rimosso, oppure è un brano del
-        // pirate day whose edition just expired). Se il brano ripristinato
-        // non esiste più, ripartiamo dalla show list; se invece esiste
-        // lo teniamo, e l'utente riprende da dove aveva lasciato.
-        const restored = usePlayerStore.getState().currentTrack;
-        const stillThere =
-          restored !== null && lib.some((t) => t.id === restored.id);
-
-        if (!stillThere) {
-          if (sl.items.length > 0) {
-            usePlayerStore.getState().setQueue(sl.items, 0, "show-list");
-          } else {
-            usePlayerStore.getState().reset();
-          }
-        }
-      })
-      .catch((err) => {
-        setError(
-          err instanceof ApiError
-            ? `Impossibile caricare i brani (${err.status})`
-            : "Errore di rete",
-        );
-      });
-  };
-
-  useEffect(() => {
-    loadTracks();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // Libreria e show list: UNA sola copia per tutta l'app, tenuta
+  // allineata con il server dal `libraryStore` (polling del token di
+  // revisione ogni 60s + refetch su focus).
+  //
+  // - la show list è la coda di default quando lo store non ha una coda;
+  // - la libreria fisica (`/tracks`) serve SOLO per validare che il brano
+  //   ripristinato dal localStorage esista ancora. Endpoint invariato:
+  //   include anche i brani del pirate day (escluderli farebbe resettare
+  //   la coda a un utente che sta ascoltando proprio quelli).
+  const showList = useLibraryStore((s) => s.showList);
+  const isLibraryLoaded = useLibraryStore((s) => s.isLoaded);
+  const libraryError = useLibraryStore((s) => s.error);
+  const syncLibrary = useLibraryStore((s) => s.sync);
 
   // Feedback visivo immediato; il seek audio è throttled dentro
   // seekAudio() per non aprire una Range request HTTP per ogni evento.
@@ -135,7 +97,7 @@ export default function PlayerPage() {
   };
 
   // Stato caricamento
-  if (library === null && !error) {
+  if (!isLibraryLoaded && !libraryError) {
     return (
       <AppShell activeTab="player" onTabChange={onTabChange} hasNotifications={unread > 0}>
         <LoadingView />
@@ -143,14 +105,14 @@ export default function PlayerPage() {
     );
   }
 
-  if (error) {
+  if (libraryError && !isLibraryLoaded) {
     return (
       <AppShell activeTab="player" onTabChange={onTabChange} hasNotifications={unread > 0}>
         <EmptyState
           variant="error"
           title="Errore"
-          message={error}
-          action={{ label: "Riprova", onClick: loadTracks }}
+          message={libraryError}
+          action={{ label: "Riprova", onClick: () => void syncLibrary() }}
         />
       </AppShell>
     );
@@ -158,7 +120,7 @@ export default function PlayerPage() {
 
   // Coda mostrata: quella dello store. Se è vuota (prima apertura, o brano
   // rimosso) si mostra la show list, che è la coda di default.
-  const effectiveQueue = queue.length > 0 ? queue : (showList ?? []);
+  const effectiveQueue = queue.length > 0 ? queue : showList;
   // Provenienza della coda mostrata: la coda dello store, oppure la show
   // list quando la coda è vuota.
   const effectiveSource: QueueSource =
@@ -178,7 +140,8 @@ export default function PlayerPage() {
 
   // NB: niente setQueue() nel body del render (era un side effect durante
   // il render: in StrictMode veniva eseguito due volte e poteva
-  // sovrascrivere lo stato). La coda viene impostata in loadTracks().
+  // sovrascrivere lo stato). La coda viene impostata dal libraryStore
+  // quando la libreria è sincronizzata.
   const effectiveTrack = currentTrack ?? effectiveQueue[0];
   if (!effectiveTrack) {
     return (

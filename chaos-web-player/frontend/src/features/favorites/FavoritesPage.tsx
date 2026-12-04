@@ -9,7 +9,6 @@
 // I preferiti NON sono una fonte di coda (invariante I6): partendo da un
 // preferito si torna alla show list, che è la coda "ufficiale".
 
-import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Heart } from "lucide-react";
 import AppShell from "../../components/AppShell";
@@ -20,8 +19,8 @@ import TrackListItem from "../../components/TrackListItem";
 import { usePlayerStore } from "../../store/playerStore";
 import { useNotificationsStore } from "../../store/notificationsStore";
 import { useFavoritesStore } from "../../store/favoritesStore";
-import { api } from "../../lib/api";
-import type { ShowListResponse, Track } from "../../types/api";
+import { useLibraryStore } from "../../store/libraryStore";
+import type { Track } from "../../types/api";
 
 export default function FavoritesPage() {
   const navigate = useNavigate();
@@ -33,24 +32,10 @@ export default function FavoritesPage() {
   const error = useFavoritesStore((s) => s.error);
   const fetchFavorites = useFavoritesStore((s) => s.fetch);
 
-  // Show list: la coda da cui si riparte quando l'utente tocca un preferito.
-  const [showListItems, setShowListItems] = useState<Track[]>([]);
-
-  useEffect(() => {
-    let cancelled = false;
-    api
-      .get<ShowListResponse>("/playlists/show-list")
-      .then((data) => {
-        if (!cancelled) setShowListItems(data.items);
-      })
-      .catch(() => {
-        // Show list non disponibile: si riparte senza di lei.
-        if (!cancelled) setShowListItems([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  // Show list: la coda da cui si riparte quando l'utente tocca un
+  // preferito. Viene dal `libraryStore` (unica copia, sempre allineata
+  // con il server), non da una fetch separata.
+  const showListItems = useLibraryStore((s) => s.showList);
 
   const handlePlay = (track: Track) => {
     if (favorites.length === 0) return;

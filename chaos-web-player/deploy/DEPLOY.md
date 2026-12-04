@@ -344,6 +344,88 @@ git push origin master
 2. Click **Pull or Deploy** → **Update from Remote**
 3. La `.cpanel.yml` installa le dipendenze e tocca `tmp/restart.txt` (pochi secondi: **non** ricostruisce il frontend)
 4. Verifica: `curl -s https://radio.chaosroom.online/api/debug` → `pid` nuovo, `uptime` azzerato, `git.sha` = commit appena pushato
+5. Verifica (nuova): `curl -s https://radio.chaosroom.online/api/version` → `contract` e `build.sha`
+
+## Deploy e skew — bundle nuovo contro backend vecchio
+
+Il `frontend/dist` è **committato** e servito da Express dallo stesso
+checkout. Quindi, durante il deploy, la sequenza è:
+
+```
+cPanel:  git pull        →  frontend/dist NUOVO su disco, backend ANCORA VECCHIO in memoria
+         npm install …    →  (minuti)
+         prisma generate / migrate
+         touch tmp/restart.txt → Passenger ricarica il processo → backend NUOVO
+```
+
+Finché il restart non avviene, Express serve il **bundle nuovo** (lo legge
+da disco a ogni richiesta) con il **backend vecchio** (codice in memoria).
+Un utente che ricarica in quel momento ha un bundle che parla un
+contratto che il server non conosce.
+
+**Cosa vede l'utente, e cosa non deve fare:**
+
+| Chi è vecchio | Banner | Comportamento |
+|---|---|---|
+| il **bundle** (server nuovo, bundle vecchio) | "Aggiornamento dell'app in corso" | il client aggiorna il service worker e **ricarica**, ma solo quando l'utente non sta ascoltando (o dopo 10 minuti) |
+| il **server** (bundle nuovo, server vecchio) | "Aggiornamento del server in corso" | il client **non** ricarica (riloaderemmo lo stesso bundle): aspetta e riprova ogni 10s |
+
+Quando il backend riparte, il contratto torna allineato e il banner
+sparisce da solo.
+
+> **Non serve riavviare il server a mano per allinearlo**: basta attendere
+> il restart della pipeline. Se il banner resta, il problema è il restart
+> (vedi "Backend non si avvia dopo restart"), non il frontend.
+
+La `.cpanel.yml` è ordinata per **ridurre** la finestra: il restart
+avviene appena `npm install`, `prisma generate` e le migration sono
+pronti, prima di qualunque operazione cosmetica. I secondi che restano
+sono coperti dal banner lato client.
+
+Diagnosi:
+
+```bash
+# Contratto dichiarato dal server + commit in esecuzione
+curl -s https://radio.chaosroom.online/api/version
+# → {"contract":1,"build":{"sha":"ca4a815","source":"git"},"bootedAt":"…","uptime":42}
+
+# L'header del contratto è su ogni risposta /api/*
+curl -sI https://radio.chaosroom.online/api/tracks | grep -i chaos-contract
+# → x-chaos-contract: 1
+```
+
+Dettagli: `docs/sync.md`.
+
+### Attenzione: i task della `.cpanel.yml` devono essere stringhe
+
+In YAML un task scalare **non quotato** che contiene `": "` (doppia punto
++ spazio) viene parsed come **mappa**, non come stringa:
+
+```yaml
+- npm install --production || echo "[deploy] fallito: si prosegue"
+# → { 'npm install --production || echo "[deploy] fallito': 'si prosegue' }
+```
+
+cPanel si aspetta una lista di **stringhe**: un task scritto così non
+arriva al shell come comando (e i tre task più importanti — `npm install`,
+`prisma generate`, `prisma migrate deploy` — hanno tutti un `echo` di
+fallimento con dentro un `": "`).
+
+I task che contengono `": "` vanno scritti con lo **scalare a blocco**:
+
+```yaml
+- >-
+  npm install --production || echo "[deploy] npm install fallito: si prosegue con le dipendenze già presenti"
+```
+
+Verifica (un task deve essere `typeof "string"`):
+
+```bash
+node -e "const{parse}=require('yaml');const fs=require('fs');\
+const t=parse(fs.readFileSync('.cpanel.yml','utf8')).deployment.tasks;\
+console.log(t.length,'task,',t.filter(x=>typeof x!=='string').length,'non-string')"
+```
+
 
 ## Update delle env vars
 

@@ -7,7 +7,7 @@
 //
 // API pubblicata:
 //   makeLogger(prefix)                             → logger "[prefix] ..."
-//   coverPathFor(audioPath, coversDir)              → path della cover
+//   coverPathFor(audioPath, coversDir, ext?)       → path della cover
 //   writeCover(meta, audioPath, coversDir, logger) → path cover o null
 //   scanOne(filePath, opts)                        → dati per l'upsert | null
 //   upsertTrack(prisma, data)                      → riga `tracks`
@@ -15,19 +15,155 @@
 //   scanDirectory(prisma, opts)                    → { upserted, skipped, files }
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { parseFile } from "music-metadata";
 import { execFileSync } from "node:child_process";
 import { ensureInside } from "../_shared.mjs";
 
+/** Formati di cover gestiti (ricavati dai magic byte, non dal nome). */
+const FORMAT_JPEG = "jpeg";
+const FORMAT_PNG = "png";
+
+/**
+ * Timeout della conversione PNG→JPEG (ms).
+ *
+ * Senza timeout un convertitore impiantato bloccherebbe il cron per
+ * sempre, e i giri successivi si accavallerebbero.
+ */
+const CONVERT_TIMEOUT_MS = 20_000;
+
+/**
+ * Convertitore PNG→JPEG disponibile su questo host.
+ *
+ * `undefined` = non ancora cercato, `false` = non disponibile, altrimenti
+ * il nome del binario ("magick" per ImageMagick 7, "convert" per la 6).
+ *
+ * La ricerca avviene UNA volta sola: ImageMagick non è installato di
+ * serie su Stellar, e senza questa cache ogni brano con cover PNG
+ * rilancierebbe un processo (e riempierebbe il log) a ogni giro di scan.
+ */
+let converterBin = undefined;
+
+function findConverter() {
+  if (converterBin !== undefined) return converterBin;
+  converterBin = false;
+  for (const bin of ["magick", "convert"]) {
+    try {
+      execFileSync(bin, ["-version"], {
+        timeout: 5000,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      converterBin = bin;
+      break;
+    } catch {
+      // questo binario non c'è (o non gira): si prova il prossimo
+    }
+  }
+  return converterBin;
+}
+
+/**
+ * Formato dell'immagine dai magic byte.
+ * JPEG → FF D8 FF — PNG → 89 50 4E 47 ("\x89PNG").
+ */
+function sniffFormat(buf) {
+  if (buf.length < 4) return null;
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return FORMAT_JPEG;
+  if (
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47
+  ) {
+    return FORMAT_PNG;
+  }
+  return null;
+}
+
+/**
+ * Scrive la cover solo se il contenuto è cambiato.
+ *
+ * Il cron gira ogni 5 minuti: senza questo confronto OGNI cover veniva
+ * riscritta a ogni giro (centinaia di scritture inutili e mtime cambiato
+ * di continuo). Il file già presente è in page cache, quindi il confronto
+ * è molto più economico di una riscrittura.
+ */
+function writeCoverFile(targetPath, buf, coversDir) {
+  ensureInside(coversDir, targetPath);
+  try {
+    const current = fs.readFileSync(targetPath);
+    if (current.length === buf.length && current.equals(buf)) return targetPath;
+  } catch {
+    // il file non esiste (o non è leggibile): si scrive
+  }
+  fs.writeFileSync(targetPath, buf);
+  return targetPath;
+}
+
+/**
+ * PNG → JPEG, se sull'host c'è un convertitore.
+ *
+ * Torna il Buffer JPEG, oppure null (niente convertitore, o conversione
+ * fallita): in quel caso il PNG viene salvato così com'è e servito come
+ * image/png — la cover compare comunque, solo più pesante.
+ */
+function pngToJpeg(pngBuf, logger) {
+  const bin = findConverter();
+  if (!bin) return null;
+
+  let tmpDir = null;
+  try {
+    // Il temporaneo sta in os.tmpdir(), NON nella cartella delle cover:
+    // nella cartella delle cover finiva fra le cover "orfane" che lo
+    // scanner ripulisce, e il file spariva solo al giro dopo.
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "chaos-cover-"));
+    const inPath = path.join(tmpDir, "in.png");
+    const outPath = path.join(tmpDir, "out.jpg");
+    fs.writeFileSync(inPath, pngBuf);
+    execFileSync(bin, [inPath, "-quality", "90", outPath], {
+      timeout: CONVERT_TIMEOUT_MS,
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    if (!fs.existsSync(outPath)) return null;
+    return fs.readFileSync(outPath);
+  } catch (err) {
+    logger.warn(`  ⚠ conversione PNG→JPEG fallita: ${err.message ?? err}`);
+    return null;
+  } finally {
+    // Il temporaneo va SEMPRE rimosso, anche se la conversione è
+    // fallita: lasciarlo accumulerebbe spazzatura a ogni giro di scan.
+    if (tmpDir) {
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      } catch {
+        /* best-effort */
+      }
+    }
+  }
+}
+
 /**
  * Estrae (e salva su disco) la prima immagine embedded nei tag ID3.
  * Ritorna il path assoluto della cover salvata, o null se assente.
- * Supporta JPEG (salvato direttamente) e PNG (convertito in JPEG via
- * ImageMagick, perché il frontend accetta solo image/jpeg).
+ *
+ * - JPEG → salvato così com'è (`cover-<hash>.jpg`).
+ * - PNG → convertito in JPEG se sull'host c'è ImageMagick (il JPEG è
+ *   molto più leggero da servire a ogni client); altrimenti salvato
+ *   come PNG (`cover-<hash>.png`).
+ *
+ * L'estensione segue il formato REALE del file: l'API serve la cover con
+ * `res.sendFile`, che imposta il Content-Type dall'estensione
+ * (image/jpeg / image/png). Il frontend non guarda mai il path: usa
+ * sempre `/api/tracks/:id/cover`.
  */
-export async function writeCover(meta, audioPath, coversDir, logger = DEFAULT_LOGGER) {
+export async function writeCover(
+  meta,
+  audioPath,
+  coversDir,
+  logger = DEFAULT_LOGGER,
+) {
   const pictures = meta.common.picture;
   if (!Array.isArray(pictures) || pictures.length === 0) return null;
   const pic = pictures[0];
@@ -43,36 +179,34 @@ export async function writeCover(meta, audioPath, coversDir, logger = DEFAULT_LO
   if (buf.length > 5 * 1024 * 1024) return null;
   if (buf.length < 4) return null;
 
-  const isJpeg =
-    buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
-  const isPng =
-    buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  const format = sniffFormat(buf);
+  if (!format) return null;
 
-  if (!isJpeg && !isPng) return null;
-
-  const coverPath = coverPathFor(audioPath, coversDir);
-  ensureInside(coversDir, coverPath);
-
-  if (isJpeg) {
-    fs.writeFileSync(coverPath, buf);
-    return coverPath;
-  }
-
-  // PNG → JPEG via ImageMagick (se disponibile).
-  try {
-    const tmpPng = coverPath + ".png";
-    fs.writeFileSync(tmpPng, buf);
-    execFileSync("convert", [tmpPng, "-quality", "90", coverPath]);
-    fs.unlinkSync(tmpPng);
-    return coverPath;
-  } catch (err) {
-    logger.warn(
-      `  ⚠ conversione PNG→JPEG fallita per ${path.basename(audioPath)}: ${
-        err.message ?? err
-      }`,
+  if (format === FORMAT_JPEG) {
+    return writeCoverFile(
+      coverPathFor(audioPath, coversDir, "jpg"),
+      buf,
+      coversDir,
     );
-    return null;
   }
+
+  // PNG: si prova a convertire (più leggero da servire).
+  const jpeg = pngToJpeg(buf, logger);
+  if (jpeg) {
+    return writeCoverFile(
+      coverPathFor(audioPath, coversDir, "jpg"),
+      jpeg,
+      coversDir,
+    );
+  }
+
+  // Nessun convertitore (o conversione fallita): il PNG va bene così com'è,
+  // l'API lo serve come image/png e la cover compare comunque.
+  return writeCoverFile(
+    coverPathFor(audioPath, coversDir, "png"),
+    buf,
+    coversDir,
+  );
 }
 
 /**
@@ -92,14 +226,17 @@ const DEFAULT_LOGGER = makeLogger("scan");
 /**
  * Hash deterministico del path audio → nome file sicuro per la cover.
  * Nessun carattere "strano" nel nome, niente path traversal.
+ *
+ * L'estensione segue il formato reale del file ("jpg" o "png"): è lei
+ * che fa servire la cover con il Content-Type giusto.
  */
-export function coverPathFor(audioPath, coversDir) {
+export function coverPathFor(audioPath, coversDir, ext = "jpg") {
   const hash = crypto
     .createHash("sha256")
     .update(audioPath)
     .digest("hex")
     .slice(0, 16);
-  return path.join(coversDir, `cover-${hash}.jpg`);
+  return path.join(coversDir, `cover-${hash}.${ext}`);
 }
 
 /**
@@ -162,11 +299,21 @@ export async function upsertTrack(prisma, data) {
     genres: data.genres,
     durationSeconds: data.durationSeconds,
   };
-  // Non sovrascrivere la cover con null: se il file non ha una cover
-  // embedded (o non è JPEG), manteniamo quella già presente in DB
-  // (es. convertita manualmente) invece di cancellarla.
   if (data.coverPath) {
     update.coverPath = data.coverPath;
+  } else {
+    // Il brano non ha una cover embedded: si mantiene quella già in DB
+    // (es. convertita manualmente) SE il file esiste ancora. Se il file
+    // non c'è più, il path va pulito: altrimenti il DB promette una
+    // cover che l'API non può servire (404 → immagine rotta in UI) e
+    // niente mai la ripulisce (cleanOrphanCovers guarda i path usati).
+    const old = await prisma.track.findUnique({
+      where: { filePath: data.filePath },
+      select: { coverPath: true },
+    });
+    if (old?.coverPath && !fs.existsSync(old.coverPath)) {
+      update.coverPath = null;
+    }
   }
   return prisma.track.upsert({
     where: { filePath: data.filePath },

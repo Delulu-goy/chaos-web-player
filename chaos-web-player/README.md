@@ -9,9 +9,11 @@ chaos web player/               ← ROOT DEL REPO (è qui .cpanel.yml)
 ├── .cpanel.yml                 ← pipeline di deploy letta da cPanel Git Version Control
 ├── .github/workflows/deploy.yml ← deploy alternativo via SSH (non è il flusso principale)
 └── chaos-web-player/
+    ├── contract.json           ← CONTRATTO API (fonte unica: backend + frontend)
     ├── backend/                # Node + Express + Prisma (MySQL)
     ├── frontend/               # Vite + React + TypeScript (dist committato)
-    └── deploy/                 # DEPLOY.md + .htaccess.example + post-deploy.sh
+    ├── deploy/                 # DEPLOY.md + .htaccess.example + post-deploy.sh
+    └── docs/                   # sync.md (libreria e deploy) + notifications.md
 ```
 
 > Il `plans/` non è nel repo (era gitignored e non è mai stato committato):
@@ -293,4 +295,6 @@ Queste sono state tutte risolte e documentate per evitare di rifare gli stessi e
 - README frontend: [`frontend/README.md`](./frontend/README.md)
 - Script CLI: [`backend/scripts/README.md`](./backend/scripts/README.md)
 - Guida deploy: [`deploy/DEPLOY.md`](./deploy/DEPLOY.md)
+- Sincronizzazione (libreria e deploy): [`docs/sync.md`](./docs/sync.md)
+- Notifiche: [`docs/notifications.md`](./docs/notifications.md)
 - Live: [https://radio.chaosroom.online](https://radio.chaosroom.online)

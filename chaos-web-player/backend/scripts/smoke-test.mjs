@@ -162,6 +162,53 @@ async function run() {
     );
   }
 
+  // ── 1b. GET /api/version (pubblico) ─────────────────────────────────
+  // Contratto API + build in esecuzione: è la base del version guard
+  // lato frontend (vedi plans/skew-libreria-e-deploy.md, Fase 0).
+  let apiContract = null;
+  {
+    const r = await http("GET", "/api/version");
+    const contract = r.json?.contract;
+    const sha = r.json?.build?.sha;
+    apiContract = typeof contract === "number" ? contract : null;
+    record(
+      "GET /api/version → 200 + {contract, build.sha, bootedAt}",
+      r.status === 200 &&
+        typeof contract === "number" &&
+        (sha === null || typeof sha === "string") &&
+        typeof r.json?.bootedAt === "string",
+      `status=${r.status}, contract=${contract ?? "n/a"}, sha=${sha ?? "null"}`,
+    );
+  }
+
+  // ── 1c. Header X-Chaos-Contract su ogni risposta /api/* ────────────
+  // Il frontend confronta l'header con il contratto baked nel bundle:
+  // se il bundle è vecchio si ricarica, se il server è vecchio avvisa.
+  {
+    const r = await http("GET", "/api/version");
+    const header = r.resHeaders?.["x-chaos-contract"];
+    record(
+      "header X-Chaos-Contract presente e = contract di /api/version",
+      header !== undefined &&
+        apiContract !== null &&
+        Number(header) === apiContract,
+      `header=${header ?? "assente"}, contract=${apiContract ?? "n/a"}`,
+    );
+  }
+
+  // ── 1d. L'header c'è anche sulle risposte di errore (401/404) ──────
+  {
+    const r = await http("GET", "/api/tracks");
+    const header = r.resHeaders?.["x-chaos-contract"];
+    record(
+      "header X-Chaos-Contract presente anche su un 401",
+      header !== undefined &&
+        apiContract !== null &&
+        Number(header) === apiContract,
+      `status=${r.status}, header=${header ?? "assente"}`,
+    );
+  }
+
   // ── 2. POST /api/auth/login con credenziali false → 401 ───────────
   {
     const r = await http("POST", "/api/auth/login", {
@@ -215,6 +262,41 @@ async function run() {
     record(
       "GET /api/auth/me → 200 + user",
       r.status === 200 && payloadOk,
+      `status=${r.status}`,
+    );
+  }
+
+  // ── 4b. GET /api/library/revision (auth) ────────────────────────────
+  // Token di revisione della libreria: il client lo interroga ogni 60s
+  // e ricarica la libreria (show list + coda) solo se è cambiato.
+  {
+    const r = await http("GET", "/api/library/revision", { jar });
+    const rev = r.json?.revision;
+    const isHex32 = typeof rev === "string" && /^[0-9a-f]{32}$/.test(rev);
+    record(
+      "GET /api/library/revision (auth) → 200 + revision hex32",
+      r.status === 200 && isHex32,
+      `status=${r.status}, revision=${rev ?? "n/a"}`,
+    );
+
+    // Stabilità: due chiamate consecutive danno lo stesso token (la
+    // cache in-process di 30s lo garantisce).
+    const r2 = await http("GET", "/api/library/revision", { jar });
+    record(
+      "GET /api/library/revision → token stabile fra due chiamate",
+      r2.status === 200 && r2.json?.revision === rev,
+      `status=${r2.status}, revision=${r2.json?.revision ?? "n/a"}`,
+    );
+  }
+
+  // ── 4c. GET /api/library/revision senza cookie → 401 ───────────────
+  // La libreria è auth-gated come /api/tracks: anche il token lo è.
+  {
+    const tmpJar = makeJar();
+    const r = await http("GET", "/api/library/revision", { jar: tmpJar });
+    record(
+      "GET /api/library/revision (no cookie) → 401",
+      r.status === 401,
       `status=${r.status}`,
     );
   }

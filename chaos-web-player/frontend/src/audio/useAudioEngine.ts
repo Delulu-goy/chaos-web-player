@@ -28,6 +28,7 @@
 import { useEffect, useRef, useState } from "react";
 import { usePlayerStore } from "../store/playerStore";
 import { toast } from "../store/toastStore";
+import { api, ApiError } from "../lib/api";
 import { trackCoverUrl, trackStreamUrl } from "../lib/media";
 import type { Track } from "../types/api";
 
@@ -257,7 +258,22 @@ export function useAudioEngine() {
       artist: currentTrack.artist,
       album: "Chaos Radio",
       ...(currentTrack.coverPath
-        ? { artwork: [{ src: trackCoverUrl(currentTrack.id), sizes: "512x512", type: "image/jpeg" }] }
+        ? {
+            artwork: [
+              {
+                src: trackCoverUrl(currentTrack.id),
+                sizes: "512x512",
+                // Il tipo segue il file reale: il backend può servire
+                // una cover PNG (quando sull'host non c'è un convertitore
+                // per il JPEG). Dichiarare "image/jpeg" su un PNG è
+                // sbagliato: alcuni sistemi di lock screen rifiutano
+                // l'artwork.
+                type: currentTrack.coverPath.toLowerCase().endsWith(".png")
+                  ? "image/png"
+                  : "image/jpeg",
+              },
+            ],
+          }
         : {}),
     });
 
@@ -360,16 +376,47 @@ function useSingletonAudio(): HTMLAudioElement | null {
     const onError = () => {
       // Errore durante il teardown (logout, sessione scaduta): non c'è più
       // nessun brano in riproduzione, quindi non è un errore da mostrare.
-      if (!usePlayerStore.getState().currentTrack) return;
-      // Errore riproduzione (rete, formato non supportato, 401, 404, ecc.)
-      usePlayerStore.getState().setPlaying(false);
-      // Messaggio specifico per errori di rete
+      const state = usePlayerStore.getState();
+      const track = state.currentTrack;
+      if (!track) return;
+
+      // Il codice dell'errore va letto SUBITO, prima di qualsiasi await:
+      // se nel frattempo l'elemento audio cambia risorsa, `error` viene
+      // azzerato e il messaggio diventa quello generico.
       const code = audioEl?.error?.code;
-      const msg =
-        code === MediaError.MEDIA_ERR_NETWORK
-          ? "Errore di rete durante la riproduzione."
-          : "Impossibile riprodurre il brano.";
-      toast.error(msg);
+
+      // `<audio>` non espone lo status HTTP della richiesta fallita: per
+      // distinguere "il brano non esiste più" (404) da "errore di rete"
+      // serve una verifica esplicita. Costa una richiesta in più, ma
+      // SOLO in caso di errore audio (raro).
+      void (async () => {
+        const gone = await trackIsGone(track.id);
+
+        // Nel frattempo l'utente può aver cambiato brano (o fatto
+        // logout): non agire più su uno stato che non è quello di prima.
+        const now = usePlayerStore.getState();
+        if (!now.currentTrack || now.currentTrack.id !== track.id) return;
+
+        if (gone) {
+          // Il brano è sparito dal server: NON è un errore di rete, è un
+          // brano che non esiste più → si avanza al successivo, senza
+          // toast. (Se la coda è finita, il player si ferma in silenzio.)
+          now.next();
+          const after = usePlayerStore.getState();
+          if (after.currentTrack?.id === track.id) {
+            after.setPlaying(false);
+          }
+          return;
+        }
+
+        // Errore riproduzione (rete, formato non supportato, 401, ecc.)
+        now.setPlaying(false);
+        const msg =
+          code === MediaError.MEDIA_ERR_NETWORK
+            ? "Errore di rete durante la riproduzione."
+            : "Impossibile riprodurre il brano.";
+        toast.error(msg);
+      })();
     };
 
     audio.addEventListener("timeupdate", onTimeUpdate);
@@ -397,6 +444,31 @@ function ensureAudioElement(): HTMLAudioElement {
   // del backend in produzione, proxy Vite in dev): impostarlo metterebbe
   // l'elemento in CORS mode senza alcun vantaggio e complica il caching.
   return audioEl;
+}
+
+/**
+ * Il brano è sparito dal server?
+ *
+ * `<audio>` non espone lo status HTTP della richiesta fallita, quindi
+ * per distinguere due situazioni molto diverse serve una verifica:
+ *
+ *  - 404 → il brano non esiste più (scan/seed lo hanno rimosso, oppure
+ *    è un brano del Pirate Day whose edition just expired): NON è un
+ *    errore → il player avanza al successivo senza toast.
+ *  - qualsiasi altra cosa (rete, 401, 500) → errore vero → il player si
+ *    ferma e avvisa l'utente come prima.
+ *
+ * Se la verifica fallisce per un problema di rete, l'errore NON viene
+ * trattato come "brano sparito": in quel caso vale il comportamento di
+ * sempre (fermo + toast).
+ */
+async function trackIsGone(trackId: number): Promise<boolean> {
+  try {
+    await api.get(`/tracks/${trackId}`);
+    return false;
+  } catch (err) {
+    return err instanceof ApiError && err.status === 404;
+  }
 }
 
 /**
