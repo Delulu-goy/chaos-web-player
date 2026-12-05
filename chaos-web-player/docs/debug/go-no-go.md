@@ -16,7 +16,7 @@
 | 6 | `DEBUG_KEY` è configurata in produzione | `/api/debug` risponde 200 con la chiave | ⬜ **da fare**: nel `.env` dell'application root (non nel pannello) e nei secret del repository (`DEBUG_KEY`) |
 | 7 | `ADMIN_EMAILS` è configurata in produzione | `POST /api/notifications` con l'admin → 201 | ⬜ da verificare |
 | 8 | `PIRATE_DAY_DIR` e `AVATARS_DIR` sono **assoluti** e coincidono fra app e script | `cat .env` sul server + un giro di scan | ⬜ da verificare |
-| 9 | Il dry-run in produzione è passato (F10) | esito del dry-run documentato | ⬜ non eseguito |
+| 9 | Il dry-run in produzione è passato (F10) | esito del dry-run documentato | ✅ deploy eseguito il 2026-12-05 via SSH (pull + restart), con le 7 verifiche superate. **Il flusso cPanel non è stato provato**: la pipeline maschera ancora i fallimenti (D-03) |
 | 10 | `.cpanel.yml` non maschera più i fallimenti | le tre `\|\| echo` sono state rimosse | ⬜ **D-03, da fare prima del dry-run** |
 
 ## Importanti (falliti =lancio con riserva, decisione del proprietario)

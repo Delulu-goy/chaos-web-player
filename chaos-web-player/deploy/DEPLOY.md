@@ -861,9 +861,64 @@ Restituisce `pid`, `node`, env vars, `cwd` e `git` (commit SHA). Se il `pid` cam
 
 Vedi `.github/workflows/deploy.yml` per un workflow che builda su GitHub e fa SSH deploy. Richiede SSH abilitato su Stellar (spesso non c'è su shared base). Più complesso ma più professionale.
 
-## Deploy manuale (fallback)
+## Deploy manuale via SSH (fallback verificato)
 
-Se Git Version Control dà problemi, vedi `deploy/post-deploy.sh` e fai upload manuale via FTP/File Manager dei file escludendo `node_modules`, `.env`, `generated/`.
+Se Git Version Control dà problemi — o per un deploy di emergenza — si
+può deployare **da SSH**, che è la via più diretta e **non soffre del
+problema delle `|| echo`** di `.cpanel.yml` (vedi "Troubleshooting →
+Deploy fallisce in `.cpanel.yml`").
+
+```bash
+# 1. Connessione (porta 21098 su Stellar)
+ssh -i ~/.ssh/id_ed25519 -p 21098 chaouaza@198.177.120.31
+
+# 2. Pull del codice
+cd /home/chaouaza/radio.chaosroom.online
+git pull --ff-only origin master
+git log --oneline -1          # ← il commit che ora gira in produzione
+
+# 3. Restart di Passenger (il marker va nell'APPLICATION ROOT)
+touch chaos-web-player/backend/tmp/restart.txt
+
+# 4. Verifica (entro e fuori)
+curl -s https://radio.chaosroom.online/api/version
+curl -s -H "X-Debug-Key: $DEBUG_KEY" https://radio.chaosroom.online/api/debug
+```
+
+**`npm install --production` non serve** quando il pull non cambia le
+dipendenze runtime: il `node_modules` del server è un symlink al venv di
+cPanel (`/home/<user>/nodevenv/<dominio>/chaos-web-player/backend/22/lib/node_modules`).
+Va rifatto solo se `package.json` cambia una dipendenza runtime.
+
+### Verifiche dopo il restart (in quest'ordine)
+
+| # | Comando | Atteso | Perché |
+|---|---|---|---|
+| 1 | `curl -s .../api/version` | `contract` e `sha` **nuovi** | il backend è il codice appena pullato |
+| 2 | `curl -s .../api/health` | `{"status":"ok"}` | il processo è vivo |
+| 3 | `curl -s .../api/debug` (senza chiave) | **404** | la rotta è protetta |
+| 4 | `curl -s -H "X-Debug-Key: …" .../api/debug` | **200** + `git.sha` | la chiave funziona |
+| 5 | `curl -s -o /dev/null -w '%{http_code}' .../api/auth/login -d '{"email":"x@test.chaos","password":"…"}' -H 'Content-Type: application/json'` | **401** | tocca il DB **senza scrivere**: prova che `dbConfig()` trova le credenziali |
+| 6 | `curl -s .../ \| grep -o 'assets/index-[^"]*'` | l'hash **nuovo** | il bundle committato è quello servito |
+| 7 | `curl -sI .../api/health \| grep -i x-chaos-contract` | il numero nuovo | frontend e backend parlano la stessa lingua |
+
+Il punto 5 è il più importante dopo un deploy che cambia la
+configurazione del DB: un 401 significa che la query è andata a buon
+fine e non ha trovato l'utente; un 500 significa che il DB non si
+raggiunge.
+
+### Attenzione: il log `stderr.log` non si aggiorna
+
+`backend/stderr.log` accumula **tutto** dalla creazione dell'app: gli
+errori storici (per esempio il vecchio `ERR_REQUIRE_ASYNC_MODULE` del
+top-level await) restano lì per sempre. Per sapere se il processo
+**nuovo** ha scritto errori, controlla il **mtime** del file o le righe
+*dopo* l'ultimo boot — non il contenuto.
+
+```bash
+ls -la chaos-web-player/backend/stderr.log      # mtime
+grep -an "\[chaos-radio\] Boot" stderr.log | tail -1
+```
 
 ---
 
