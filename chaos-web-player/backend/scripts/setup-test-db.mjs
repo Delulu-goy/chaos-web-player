@@ -4,12 +4,24 @@
 // le migration. Idempotente: si può rieseguire senza effetti.
 //
 // Uso:
-//   node --env-file=.env scripts/setup-test-db.mjs
+//   node --env-file-if-exists=.env scripts/setup-test-db.mjs
 //   TEST_DB_NAME=altro_nome node scripts/setup-test-db.mjs
 //
 // Nota: i test NON usano il database di sviluppo (`chaos_radio`): hanno
 // un database dedicato, così possono creare e cancellare righe senza
 // toccare i dati veri.
+//
+// Due modi per arrivarci, perché gli ambienti hanno permessi diversi:
+//
+//  1. il database di test ESISTE già → ci si connette e basta. È il caso
+//     della CI: il database è creato come root (l'image MySQL dà a
+//     `chaos_app` i diritti SOLO sul database di sviluppo, quindi non
+//     potrebbe crearlo) e poi le migration le applica `chaos_app` con i
+//     permessi che gli sono stati concessi su quello.
+//
+//  2. il database di test NON esiste → si prova a crearlo. Serve un
+//     utente con il privilegio CREATE globale: in locale lo ha
+//     (`GRANT ALL ON *.*`), in CI no.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -34,24 +46,37 @@ const ALREADY_EXISTS = new Set([
 const cfg = dbConfig();
 const { database, ...serverCfg } = cfg;
 
-// 1. Crea il database (se non esiste).
-{
+// ── 1. Il database di test esiste? ───────────────────────────────────
+process.env.DB_NAME = TEST_DB_NAME;
+const testCfg = dbConfig();
+
+let exists = true;
+try {
+  const probe = await createConnection({ ...testCfg, connectTimeout: 15000 });
+  await probe.end();
+} catch (err) {
+  exists = false;
+  console.log(
+    `[setup-test-db] ${TEST_DB_NAME} non raggiungibile (${err.code ?? err.message}): provo a crearlo`,
+  );
+}
+
+// ── 2. Se non esiste, crearlo (ci vuole il privilegio CREATE) ────────
+if (!exists) {
   const conn = await createConnection({ ...serverCfg, connectTimeout: 15000 });
   try {
     await conn.query(
       `CREATE DATABASE IF NOT EXISTS \`${TEST_DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`,
     );
-    console.log(`[setup-test-db] database ${TEST_DB_NAME} pronto`);
+    console.log(`[setup-test-db] database ${TEST_DB_NAME} creato`);
   } finally {
     await conn.end();
   }
+} else {
+  console.log(`[setup-test-db] database ${TEST_DB_NAME} già presente`);
 }
 
-// 2. Applica le migration (stesso runner idempotente del deploy).
-//    `DB_NAME` sovrascrive il campo "database" della configurazione.
-process.env.DB_NAME = TEST_DB_NAME;
-const testCfg = dbConfig();
-
+// ── 3. Applicare le migration (stesso runner idempotente del deploy) ─
 const conn = await createConnection({ ...testCfg, connectTimeout: 15000 });
 try {
   await conn.query(

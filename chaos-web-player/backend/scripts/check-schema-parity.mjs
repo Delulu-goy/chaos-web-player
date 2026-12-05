@@ -266,8 +266,16 @@ function expectedType(col, enums) {
 
 async function main() {
   const cfg = dbConfig();
+  // `TEST_DB_NAME` ha la precedenza: il comando può verificare il
+  // database di test senza toccare la configurazione (è così che lo usa
+  // la CI, dove il database di test ha un nome suo).
+  const database = process.env.TEST_DB_NAME ?? cfg.database;
   const { createConnection } = await import("mariadb");
-  const conn = await createConnection({ ...cfg, connectTimeout: 15000 });
+  const conn = await createConnection({
+    ...cfg,
+    database,
+    connectTimeout: 15000,
+  });
 
   const problems = [];
   let checked = 0;
@@ -275,7 +283,7 @@ async function main() {
   try {
     const { models, enums } = parseSchema(readFileSync(SCHEMA_FILE, "utf8"));
     const enumNames = new Set(enums);
-    const real = await readRealSchema(conn, cfg.database);
+    const real = await readRealSchema(conn, database);
     const modelTableByName = new Map(models.map((m) => [m.model, m.table]));
 
     for (const model of models) {
@@ -384,9 +392,9 @@ async function main() {
   }
 
   if (AS_JSON) {
-    console.log(JSON.stringify({ database: cfg.database, checked, problems }, null, 2));
+    console.log(JSON.stringify({ database, checked, problems }, null, 2));
   } else {
-    console.log(`[schema] database=${cfg.database} elementi verificati=${checked}`);
+    console.log(`[schema] database=${database} elementi verificati=${checked}`);
     if (problems.length === 0) {
       console.log("[schema] ✓ schema in parità");
     } else {
