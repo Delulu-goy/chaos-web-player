@@ -44,9 +44,10 @@ import {
   ensureInside,
 } from "./_shared.mjs";
 import { makePrisma } from "./lib/prisma.mjs";
+import { acquireLock } from "./lib/lock.mjs";
 import { waveformFileFor } from "../src/lib/waveformStore.js";
 import { avatarFileFor, isValidAvatarName } from "../src/lib/avatarStore.js";
-import { pirateDayDir } from "../src/lib/paths.js";
+import { pirateDayDir, isPathInside } from "../src/lib/paths.js";
 import { notifyPirateDay } from "../src/lib/notifications.js";
 import { normalizeCuratorLinks } from "./lib/curator.mjs";
 import {
@@ -75,6 +76,14 @@ const WINDOW_HOURS = Math.max(
   parseInt(optionalEnv("PIRATE_DAY_WINDOW_HOURS", "24"), 10) || 24,
 );
 const KEEP_FILES = optionalEnv("PIRATE_DAY_KEEP_FILES", "") === "1";
+
+// Lock: il cron gira ogni ora, ma un giro lento (conversioni, cleanup di
+// molte edizioni) può durare più di un'ora: senza lock due giri
+// sovrapposti si pesterebbero i piedi (cleanup e publish insieme).
+const LOCK_PATH = path.resolve(
+  process.cwd(),
+  optionalEnv("PIRATE_DAY_LOCK_FILE", "tmp/pirate-day.lock"),
+);
 
 const logger = makeLogger("pirate-day");
 
@@ -250,7 +259,11 @@ function resolveManifestTracks(manifest) {
 
 /**
  * Fase A: pubblica l'edizione del manifest (se dovuta).
- * @returns {Promise<{published: boolean, slug: string}>}
+ *
+ * @returns {Promise<{published: boolean, slug: string, reserved: boolean}>}
+ *   `reserved` = true se l'edizione va PROTETTA dal cleanup (è quella
+ *   appena pubblicata). False se il cleanup può liberarmela (manifest
+ *   vecchio o edizione non ancora dovuta).
  */
 async function publishPhase(prisma, manifest, now) {
   const slug = `pirate-day-${manifest.edition}`;
@@ -260,7 +273,9 @@ async function publishPhase(prisma, manifest, now) {
     logger.log(
       `edizione #${manifest.edition} non ancora dovuta (publishAt=${publishAt.toISOString()}), niente pubblicato`,
     );
-    return { published: false, slug };
+    // Non viene riservata: se in DB c'è un'edizione scaduta con lo stesso
+    // slug, il cleanup deve poterla rimuovere.
+    return { published: false, slug, reserved: false };
   }
 
   // ── Track: upsert idempotente su filePath ──────────────────────────
@@ -317,7 +332,30 @@ async function publishPhase(prisma, manifest, now) {
       `edizione #${manifest.edition} già in onda, contenuti aggiornati (finestra invariata)`,
     );
   } else {
-    // (c) edizione scaduta: si riapre la finestra da now (re-pubblicazione)
+    // (c) edizione scaduta.
+    //
+    // Il caso normale è la RIPUBBLICAZIONE: il manifest è ancora quello
+    // giusto e l'edizione va riaperta.
+    //
+    // Ma se il manifest è VECCHIO (più vecchio di una finestra), riaprire
+    // la finestra ogni giro significava che l'edizione non scadeva MAI:
+    // il cleanup non trovava edizioni scadute e i file (MP3, cover,
+    // waveform) e le righe del DB non venivano mai reclamati (finding
+    // B-22).
+    //
+    // In quel caso l'edizione viene lasciata scaduta: il cleanup la
+    // rimuove normalmente.
+    const manifestAge = now.getTime() - publishAt.getTime();
+    if (manifestAge > windowMs) {
+      logger.log(
+        `edizione #${manifest.edition} scaduta e manifest vecchio ` +
+          `(${Math.round(manifestAge / 3600000)}h fa): non riapro la finestra, ` +
+          "il cleanup rimuoverà l'edizione",
+      );
+      return { published: false, slug, reserved: false };
+    }
+
+    // Ripubblicazione: finestra riaperta da now.
     startsAt = now;
     endsAt = new Date(now.getTime() + windowMs);
     playlist = await prisma.playlist.update({
@@ -357,7 +395,7 @@ async function publishPhase(prisma, manifest, now) {
   logger.log(
     `✓ #${manifest.edition} pubblicato (endsAt=${endsAt?.toISOString() ?? "null"})`,
   );
-  return { published: true, slug };
+  return { published: true, slug, reserved: true };
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -442,6 +480,21 @@ async function cleanupPhase(prisma, now, reservedSlug) {
       trackIds.push(id);
       if (KEEP_FILES) continue;
 
+      // CONTENIMENTO (finding B-23): un file fuori da PIRATE_DAY_DIR non
+      // è nostro. Prima l'errore di `ensureInside` faceva fallire tutto il
+      // cleanup di quell'edizione: il file restava, l'edizione non veniva
+      // mai rimossa e il cron usciva con codice 1 OGNI ORA, per sempre.
+      //
+      // Ora il file viene solo segnalato: l'edizione viene comunque
+      // rimossa (è una riga sporca nel DB, non un file che dobbiamo
+      // conservare).
+      if (!isPathInside(PIRATE_DAY_DIR, filePath)) {
+        logger.warn(
+          `  ⚠ file fuori da PIRATE_DAY_DIR, non cancellato: ${filePath}`,
+        );
+        continue;
+      }
+
       try {
         const abs = ensureInside(PIRATE_DAY_DIR, filePath);
         unlinkIfExists(abs);
@@ -503,6 +556,18 @@ async function main() {
   const now = new Date();
   let reservedSlug = null;
 
+  // Lock: un giro per volta.
+  const lock = acquireLock(LOCK_PATH);
+  if (!lock.ok) {
+    console.log(`[pirate-day] skip: ${lock.reason} (lock ${LOCK_PATH})`);
+    try {
+      await prisma.$disconnect();
+    } catch {
+      /* already disconnected */
+    }
+    return;
+  }
+
   try {
     // ── Fase A — publish ───────────────────────────────────────────────
     let manifest = null;
@@ -514,8 +579,11 @@ async function main() {
         );
       } else {
         manifest = result.manifest;
-        reservedSlug = `pirate-day-${manifest.edition}`;
-        await publishPhase(prisma, manifest, now);
+        const outcome = await publishPhase(prisma, manifest, now);
+        // Se il manifest è vecchio (o l'edizione non è ancora dovuta)
+        // l'edizione NON viene riservata: il cleanup deve poterla rimuovere
+        // (finding B-22).
+        reservedSlug = outcome.reserved ? outcome.slug : null;
       }
     } catch (err) {
       console.error(`[pirate-day] ✗ fase publish fallita: ${err.message ?? err}`);
@@ -532,6 +600,7 @@ async function main() {
 
     console.log(`[pirate-day] ✓ done ${timestamp()}`);
   } finally {
+    lock.release();
     try {
       await prisma.$disconnect();
     } catch {

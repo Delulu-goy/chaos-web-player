@@ -15,6 +15,8 @@ import { streamRateLimit } from "../middleware/rateLimit.js";
 import { HttpError } from "../middleware/error.js";
 import { waveformFileFor } from "../lib/waveformStore.js";
 import { pirateDayTrackIds, toTrackDto } from "../lib/pirateDay.js";
+import { coversDir, isPathInside, musicDir } from "../lib/paths.js";
+import { parseIdParam } from "../lib/params.js";
 
 const router = Router();
 
@@ -24,6 +26,22 @@ const __dirname = path.dirname(__filename);
 
 // Tutte le route richiedono auth
 router.use(requireAuth);
+
+/**
+ * Id del brano dalla rotta: parsing STRICT.
+ * `parseInt("12abc")` → 12 accettava richieste malformate (B-09).
+ *
+ * @param {string} raw
+ * @returns {number}
+ * @throws {HttpError} 400 se l'id non è un intero
+ */
+function trackIdFrom(raw) {
+  const id = parseIdParam(raw);
+  if (id === null) {
+    throw new HttpError(400, "validation", { field: "id" });
+  }
+  return id;
+}
 
 // GET /api/tracks — lista completa
 router.get("/", async (req, res, next) => {
@@ -42,17 +60,20 @@ router.get("/", async (req, res, next) => {
 });
 
 // GET /api/tracks/:id — singolo brano
+//
+// STESSO DTO di GET /api/tracks (finding B-18): prima questo endpoint
+// restituiva il record grezzo (senza `favoriteable` e con i path del
+// server), quindi lo stesso brano aveva due forme diverse a seconda della
+// rotta.
 router.get("/:id", async (req, res, next) => {
   try {
-    const id = parseInt(req.params.id, 10);
-    if (Number.isNaN(id)) {
-      throw new HttpError(400, "validation", { field: "id" });
-    }
+    const id = trackIdFrom(req.params.id);
     const track = await prisma.track.findUnique({ where: { id } });
     if (!track) {
       throw new HttpError(404, "not_found");
     }
-    res.json(track);
+    const pirateDayIds = await pirateDayTrackIds();
+    res.json(toTrackDto(track, pirateDayIds));
   } catch (err) {
     next(err);
   }
@@ -71,21 +92,28 @@ router.get("/:id", async (req, res, next) => {
 // ignorava l'header Range: ogni seek riscaricava l'intero MP3.
 router.get("/:id/stream", streamRateLimit, async (req, res, next) => {
   try {
-    const id = parseInt(req.params.id, 10);
-    if (Number.isNaN(id)) {
-      throw new HttpError(400, "validation", { field: "id" });
-    }
+    const id = trackIdFrom(req.params.id);
     const track = await prisma.track.findUnique({ where: { id } });
     if (!track) {
       throw new HttpError(404, "not_found");
     }
 
-    if (!fs.existsSync(track.filePath)) {
+    // CONTENIMENTO DEL PATH (finding B-04): il path viene dal DB, ma il
+    // DB non è una garanzia. Un file fuori da MUSIC_DIR non è un brano
+    // della libreria: non lo si serve. `isPathInside` confronta con
+    // `path.relative` (non con `startsWith`), quindi
+    // "/private/audio-extra/x.mp3" non passa per "/private/audio".
+    const filePath = path.resolve(track.filePath);
+    if (!isPathInside(musicDir(), filePath)) {
+      throw new HttpError(404, "not_found");
+    }
+
+    if (!fs.existsSync(filePath)) {
       throw new HttpError(404, "not_found");
     }
 
     res.sendFile(
-      path.resolve(track.filePath),
+      filePath,
       {
         acceptRanges: true,
         cacheControl: "private, max-age=3600",
@@ -109,20 +137,24 @@ router.get("/:id/stream", streamRateLimit, async (req, res, next) => {
 // GET /api/tracks/:id/cover — immagine cover
 router.get("/:id/cover", async (req, res, next) => {
   try {
-    const id = parseInt(req.params.id, 10);
-    if (Number.isNaN(id)) {
-      throw new HttpError(400, "validation", { field: "id" });
-    }
+    const id = trackIdFrom(req.params.id);
     const track = await prisma.track.findUnique({ where: { id } });
     if (!track || !track.coverPath) {
       throw new HttpError(404, "not_found");
     }
 
-    if (!fs.existsSync(track.coverPath)) {
+    // CONTENIMENTO DEL PATH (finding B-04): la cover deve stare dentro
+    // COVERS_DIR.
+    const coverPath = path.resolve(track.coverPath);
+    if (!isPathInside(coversDir(), coverPath)) {
       throw new HttpError(404, "not_found");
     }
 
-    res.sendFile(path.resolve(track.coverPath));
+    if (!fs.existsSync(coverPath)) {
+      throw new HttpError(404, "not_found");
+    }
+
+    res.sendFile(coverPath);
   } catch (err) {
     next(err);
   }
@@ -137,10 +169,7 @@ router.get("/:id/cover", async (req, res, next) => {
 // 404 se il brano non ha ancora la waveform (non ancora calcolata).
 router.get("/:id/waveform", async (req, res, next) => {
   try {
-    const id = parseInt(req.params.id, 10);
-    if (Number.isNaN(id)) {
-      throw new HttpError(400, "validation", { field: "id" });
-    }
+    const id = trackIdFrom(req.params.id);
     const track = await prisma.track.findUnique({
       where: { id },
       select: { id: true },

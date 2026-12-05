@@ -20,7 +20,7 @@ export function trackStreamUrl(trackId: number): string {
   return `${API_BASE}/tracks/${trackId}/stream`;
 }
 
-/** URL della cover di una traccia (null se la traccia non ha coverPath). */
+/** URL della cover di una traccia (null se la traccia non ha cover). */
 export function trackCoverUrl(trackId: number): string {
   return `${API_BASE}/tracks/${trackId}/cover`;
 }

@@ -2,13 +2,20 @@
 // npm install --save-dev prisma dotenv
 import "dotenv/config";
 import { defineConfig } from "prisma/config";
+import { databaseUrl } from "./src/lib/dbConfig.js";
 
+// La URL del datasource è DERIVATA dalla configurazione canonica `DB_*`
+// (quella che cPanel espone in produzione). Se `DB_*` non sono presenti
+// si usa `DATABASE_URL` così com'è. Prima questo file leggeva solo
+// `DATABASE_URL`: su un server configurato con `DB_*` (come in
+// produzione) il CLI Prisma non risolveva il datasource e
+// `prisma migrate deploy` falliva (finding D-04).
 export default defineConfig({
   schema: "prisma/schema.prisma",
   migrations: {
     path: "prisma/migrations",
   },
   datasource: {
-    url: process.env["DATABASE_URL"],
+    url: databaseUrl(),
   },
 });

@@ -43,7 +43,9 @@ import { computeWaveform, serializeWaveform } from "./lib/waveform.mjs";
 import { waveformFileFor, waveformsDir } from "../src/lib/waveformStore.js";
 import { isPathInside, pirateDayDir } from "../src/lib/paths.js";
 import { notifyNewTracks } from "../src/lib/notifications.js";
-import { makeLogger, scanDirectory, walkMp3 } from "./lib/audioScan.mjs";
+import { makeLogger, scanDirectory, walkMp3Tree } from "./lib/audioScan.mjs";
+import { acquireLock } from "./lib/lock.mjs";
+import { writeFileAtomic, fileUsable } from "./lib/atomicFile.mjs";
 
 loadEnv();
 
@@ -63,9 +65,40 @@ const BATCH_SIZE = Math.max(
 // I brani che contiene non finiscono nella show list.
 const PIRATE_DAY_DIR = pirateDayDir();
 
+// Lock: impedisce che due giri del cron (ogni 5 minuti) si accavallino.
+const LOCK_PATH = path.resolve(
+  process.cwd(),
+  optionalEnv("SCAN_LOCK_FILE", "tmp/scan.lock"),
+);
+
 const logger = makeLogger("scan");
 
 const prisma = makePrisma();
+
+/**
+ * PIRATE_DAY_DIR deve stare dentro MUSIC_DIR (finding B-21).
+ *
+ * La regola è documentata ma non era verificata a runtime: con una env
+ * sbagliata (per esempio un path assoluto di un'altra macchina) lo
+ * scanner non vedeva i brani del Pirate Day tra i file della libreria e
+ * li cancellava dal DB a ogni giro, con cascade su preferiti e playlist.
+ *
+ * Se la cartella non è dentro MUSIC_DIR lo scan ESCE senza toccare
+ * niente: meglio non sincronizzare che cancellare la libreria.
+ *
+ * @returns {boolean} true se la configurazione è sana
+ */
+function checkPirateDayDir() {
+  if (!isPathInside(MUSIC_DIR, PIRATE_DAY_DIR)) {
+    logger.error(
+      `PIRATE_DAY_DIR (${PIRATE_DAY_DIR}) NON è dentro MUSIC_DIR (${MUSIC_DIR}). ` +
+        "Lo scan si ferma: senza questa garanzia i brani del Pirate Day verrebbero " +
+        "cancellati dal DB a ogni giro.",
+    );
+    return false;
+  }
+  return true;
+}
 
 /**
  * Rimuove cover orfane (file cover-* in COVERS_DIR non più referenziati
@@ -201,13 +234,42 @@ async function main() {
   console.log(`[scan] COVERS_DIR=${COVERS_DIR}`);
   console.log(`[scan] PIRATE_DAY_DIR=${PIRATE_DAY_DIR}`);
 
+  // ── 0. Lock: un giro per volta (finding B-24) ────────────────────────
+  const lock = acquireLock(LOCK_PATH);
+  if (!lock.ok) {
+    console.log(`[scan] skip: ${lock.reason} (lock ${LOCK_PATH})`);
+    return;
+  }
+
+  try {
+    await run();
+  } finally {
+    lock.release();
+  }
+}
+
+async function run() {
+  if (!checkPirateDayDir()) {
+    process.exitCode = 1;
+    return;
+  }
+
   if (!fs.existsSync(MUSIC_DIR)) {
     console.warn(`[scan] ⚠ MUSIC_DIR non esiste, creo cartella vuota`);
     fs.mkdirSync(MUSIC_DIR, { recursive: true });
   }
 
-  const audioFiles = walkMp3(MUSIC_DIR, logger);
+  // `walkMp3Tree` restituisce ANCHE le cartelle non leggibili: senza
+  // quel dato un errore di I/O faceva sembrare "orfani" i brani di una
+  // cartella e il cron li cancellava (finding B-19).
+  const { files: audioFiles, failedDirs } = walkMp3Tree(MUSIC_DIR, logger);
   console.log(`[scan] trovati ${audioFiles.length} file .mp3`);
+  if (failedDirs.length > 0) {
+    logger.warn(
+      `⚠ ${failedDirs.length} cartelle non leggibili: i brani dentro non verranno ` +
+        "considerati orfani e NON verranno cancellati",
+    );
+  }
 
   // ── 0. Snapshot dei brani già in DB ────────────────────────────────
   // Serve a capire quali file sono NUOVI: `scanDirectory` fa un upsert e
@@ -236,15 +298,37 @@ async function main() {
   const orphans = dbRows.filter((t) => !filesystemSet.has(t.filePath));
   let deletedTracks = 0;
   for (const orphan of orphans) {
+    // CONTENIMENTO (finding B-19): se il file sta dentro una cartella
+    // che non è riuscita a leggere, NON si cancella niente: la sua
+    // assenza dalla lista è un problema di I/O, non una cancellazione.
+    const inUnreadableDir = failedDirs.some((dir) =>
+      isPathInside(dir, orphan.filePath),
+    );
+    if (inUnreadableDir) {
+      logger.warn(
+        `⚠ non cancello ${orphan.filePath}: cartella non leggibile (I/O)`,
+      );
+      continue;
+    }
+
     try {
       await prisma.track.delete({ where: { id: orphan.id } });
       deletedTracks++;
       // Rimuovi cover associata se presente (verrà poi ri-pulita da cleanOrphanCovers)
+      //
+      // CONTENIMENTO (finding B-20): il path della cover viene dal DB,
+      // non dai nomi dei file: senza `ensureInside` un path corrotto (o
+      // iniettato a mano) faceva `unlink` su un file QUALSIASI del
+      // server.
       if (orphan.coverPath && fs.existsSync(orphan.coverPath)) {
         try {
-          fs.unlinkSync(orphan.coverPath);
-        } catch {
-          /* best-effort */
+          const safeCover = ensureInside(COVERS_DIR, orphan.coverPath);
+          fs.unlinkSync(safeCover);
+        } catch (err) {
+          logger.warn(
+            `⚠ cover fuori da COVERS_DIR, non cancellata: ${orphan.coverPath}`,
+          );
+          void err;
         }
       }
     } catch (err) {
@@ -328,7 +412,7 @@ async function generateWaveforms() {
     orderBy: { id: "asc" },
   });
 
-  const pending = tracks.filter((t) => !fs.existsSync(waveformFileFor(t.id)));
+  const pending = tracks.filter((t) => !fileUsable(waveformFileFor(t.id)));
   if (pending.length === 0) {
     console.log("[scan] waveform già presenti per tutti i brani");
     return;
@@ -346,7 +430,9 @@ async function generateWaveforms() {
       }
       const t0 = Date.now();
       const { peaks } = await computeWaveform(filePath);
-      fs.writeFileSync(waveformFileFor(track.id), serializeWaveform(peaks), "utf8");
+      // Scrittura atomica: un file troncato non deve restare al posto
+      // della waveform (finding B-26).
+      writeFileAtomic(waveformFileFor(track.id), serializeWaveform(peaks));
       ok++;
       console.log(
         `[scan]   ✓ waveform ${track.title} (${Date.now() - t0} ms)`,

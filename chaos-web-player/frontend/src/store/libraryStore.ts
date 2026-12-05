@@ -43,6 +43,14 @@ interface LibraryState {
   /** Errore dell'ultima sync (null se tutto bene). */
   error: string | null;
   lastSyncAt: number | null;
+  /**
+   * Impronta del contenuto della libreria (id dei brani).
+   *
+   * In modalità legacy (backend vecchio, nessun token di revisione) è
+   * l'unico modo di sapere se la libreria è cambiata: senza, i preferiti
+   * non venivano mai ricaricati (finding F-05).
+   */
+  libraryFingerprint: string | null;
 
   sync: () => Promise<void>;
   reset: () => void;
@@ -69,6 +77,19 @@ let syncGeneration = 0;
  * ricaricati quando la libreria cambia.
  */
 let legacyProbes = 0;
+
+/**
+ * Impronta del contenuto della libreria (id dei brani, in ordine).
+ *
+ * Serve in MODALITÀ LEGACY (backend vecchio, nessun token di revisione):
+ * lì non c'è un token da confrontare, ma i preferiti vanno comunque
+ * ricaricati quando la libreria cambia (invariante I4: un brano cancellato
+ * deve sparire anche dai cuori). Senza questa impronta, in modalità
+ * legacy i preferiti non venivano MAI ricaricati (finding F-05).
+ */
+function libraryFingerprint(tracks: Track[]): string {
+  return tracks.map((t) => t.id).join(",");
+}
 
 /**
  * Riallinea la coda del player con la libreria appena scaricata.
@@ -141,6 +162,7 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
   isLoaded: false,
   error: null,
   lastSyncAt: null,
+  libraryFingerprint: null,
 
   sync: async () => {
     const myGeneration = ++syncGeneration;
@@ -216,6 +238,21 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
       // più freschi → questo risultato scarta (stale write).
       if (myGeneration !== syncGeneration) return;
 
+      // I preferiti sono una copia anch'essi: un brano cancellato deve
+      // sparire anche dai cuori (invariante I4). Il refetch va innescato
+      // ANCHE quando cambia il token di revisione, non solo al focus.
+      //
+      // In MODALITÀ LEGACY non c'è un token: il confronto è sull'impronta
+      // del contenuto della libreria (finding F-05). Prima, in legacy, i
+      // preferiti non venivano MAI ricaricati.
+      //
+      // Al PRIMO sync non serve: i preferiti vengono caricati da
+      // `FavoritesMount` al login e sono già freschi.
+      const fingerprint = libraryFingerprint(tracks);
+      const previousFingerprint = get().libraryFingerprint;
+      const libraryChanged =
+        previousFingerprint !== null && previousFingerprint !== fingerprint;
+
       set({
         revision,
         revisionSupported: useToken,
@@ -225,18 +262,13 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
         isLoaded: true,
         error: null,
         lastSyncAt: Date.now(),
+        libraryFingerprint: fingerprint,
       });
 
       // La coda del player va riallineata con la libreria nuova.
       reconcilePlayer(showList.items, pirateDay ? pirateDay.items : null, tracks);
 
-      // I preferiti sono una copia anch'essi: un brano cancellato deve
-      // sparire anche dai cuori (invariante I4). Il refetch va innescato
-      // ANCHE quando cambia il token di revisione, non solo al focus.
-      //
-      // Al PRIMO sync non serve: i preferiti vengono caricati da
-      // `FavoritesMount` al login e sono già freschi.
-      if (hadRevision) {
+      if (hadRevision || libraryChanged) {
         void useFavoritesStore.getState().fetch();
       }
     } catch (err) {
@@ -260,5 +292,6 @@ export const useLibraryStore = create<LibraryState>()((set, get) => ({
       isLoaded: false,
       error: null,
       lastSyncAt: null,
+      libraryFingerprint: null,
     }),
 }));

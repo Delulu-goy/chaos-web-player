@@ -60,9 +60,10 @@ export default function TrackListItem({
   highlightPlaying = false,
   showFavorite = true,
 }: TrackListItemProps) {
-  const coverUrl = track.coverPath
-    ? trackCoverUrl(track.id)
-    : null;
+  // La cover si scarica sempre da /api/tracks/:id/cover: il backend non
+  // espone più il path del file (è un path assoluto del server).
+  // `coverMime` dice solo se la cover c'è.
+  const coverUrl = track.coverMime ? trackCoverUrl(track.id) : null;
 
   // Selettore che ritorna un booleano stabile: solo re-render della riga
   // interessata quando lo stato cambia, niente cascade sulle altre.

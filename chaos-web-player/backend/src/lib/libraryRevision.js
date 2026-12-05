@@ -39,6 +39,23 @@ function genresKey(genres) {
   return String(genres);
 }
 
+/**
+ * Chiave stabile per un campo JSON (`curatorLinks`).
+ *
+ * Ordine delle chiavi NON garantito da JSON.stringify → si ordina, altrimenti
+ * due playlist identiche con le chiavi in ordine diverso darebbero token
+ * diversi (flapping: il client rifarebbe il refetch ogni 60 s).
+ */
+function jsonKey(value) {
+  if (value === null || value === undefined) return "";
+  if (typeof value !== "object") return String(value);
+  try {
+    return JSON.stringify(value, Object.keys(value).sort());
+  } catch {
+    return String(value);
+  }
+}
+
 // Cache in-process di 30s: il polling è per-client (60s), ma la libreria
 // è globale. Senza cache, N utenti connessi = N query di hashing ogni
 // 60s. Con la cache UNA query ogni 30s indipendentemente dal numero di
@@ -55,14 +72,16 @@ let cached = { value: null, at: 0 };
 /**
  * Token di revisione della libreria.
  *
+ * @param {object} [client] client Prisma (default: il singleton di src/db.js).
+ *   Il parametro esiste per rendere la funzione testabile senza DB.
  * @returns {Promise<string>} hash esadecimale di 32 caratteri
  */
-export async function libraryRevision() {
+export async function libraryRevision(client = prisma) {
   const now = Date.now();
   if (cached.value && now - cached.at < CACHE_TTL_MS) return cached.value;
 
   const [tracks, items, playlists] = await Promise.all([
-    prisma.track.findMany({
+    client.track.findMany({
       select: {
         id: true,
         title: true,
@@ -71,11 +90,12 @@ export async function libraryRevision() {
         genres: true,
         durationSeconds: true,
         coverPath: true,
+        filePath: true,
         addedAt: true,
       },
       orderBy: { id: "asc" },
     }),
-    prisma.playlistItem.findMany({
+    client.playlistItem.findMany({
       select: { playlistId: true, trackId: true, position: true },
       // `trackId` come spareggio: due item con la STESSA position
       // (edit manuale in DB) hanno un ordine non garantito da SQL →
@@ -88,8 +108,20 @@ export async function libraryRevision() {
         { trackId: "asc" },
       ],
     }),
-    prisma.playlist.findMany({
-      select: { id: true, slug: true, kind: true, startsAt: true, endsAt: true },
+    client.playlist.findMany({
+      select: {
+        id: true,
+        slug: true,
+        kind: true,
+        title: true,
+        curatorName: true,
+        curatorRole: true,
+        curatorAvatar: true,
+        curatorLinks: true,
+        description: true,
+        startsAt: true,
+        endsAt: true,
+      },
       orderBy: { id: "asc" },
     }),
   ]);
@@ -97,7 +129,7 @@ export async function libraryRevision() {
   const h = crypto.createHash("sha256");
   for (const t of tracks) {
     h.update(
-      `T${t.id}|${t.title}|${t.artist}|${t.year ?? ""}|${genresKey(t.genres)}|${t.durationSeconds ?? ""}|${t.coverPath ?? ""}|${t.addedAt.toISOString()}\n`,
+      `T${t.id}|${t.title}|${t.artist}|${t.year ?? ""}|${genresKey(t.genres)}|${t.durationSeconds ?? ""}|${t.coverPath ?? ""}|${t.filePath ?? ""}|${t.addedAt.toISOString()}\n`,
     );
   }
   for (const i of items) {
@@ -105,11 +137,21 @@ export async function libraryRevision() {
   }
   for (const p of playlists) {
     h.update(
-      `P${p.id}|${p.slug}|${p.kind}|${p.startsAt?.toISOString() ?? ""}|${p.endsAt?.toISOString() ?? ""}\n`,
+      `P${p.id}|${p.slug}|${p.kind}|${p.title ?? ""}|${p.curatorName ?? ""}|${p.curatorRole ?? ""}|${p.curatorAvatar ?? ""}|${jsonKey(p.curatorLinks)}|${p.description ?? ""}|${p.startsAt?.toISOString() ?? ""}|${p.endsAt?.toISOString() ?? ""}\n`,
     );
   }
   const value = h.digest("hex").slice(0, 32);
 
   cached = { value, at: now };
   return value;
+}
+
+/**
+ * Svuota la cache in-process del token.
+ *
+ * Serve ai test (che chiamano `libraryRevision` con client diversi e
+ * devono vedere il token ricalcolato) e non ha altri callers.
+ */
+export function resetLibraryRevisionCache() {
+  cached = { value: null, at: 0 };
 }

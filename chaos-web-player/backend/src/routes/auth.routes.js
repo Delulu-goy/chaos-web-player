@@ -27,6 +27,17 @@ const COOKIE_NAME = "token";
 // sul DB, che è source of truth.
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+// Hash "finto" usato quando l'utente non esiste (finding B-13).
+//
+// Serve a far durare il login quanto un login con password sbagliata:
+// senza, "email inesistente" rispondeva in pochi millisecondi e
+// "password sbagliata" dopo un bcrypt → un attaccante poteva capire
+// quali account esistono dal solo tempo di risposta.
+//
+// È un hash bcrypt (cost 12, come le password reali) di una stringa
+// casuale: nessuna password reale può produrlo.
+const DUMMY_HASH = "$2b$12$bz3WGpUnjlvg6QrfCQOCtOtGcK7OUdihjjxWW/j1sNDf6D9cGthbi";
+
 function setAuthCookie(res, token) {
   res.cookie(COOKIE_NAME, token, {
     httpOnly: true,
@@ -138,20 +149,33 @@ router.post("/login", authRateLimit, async (req, res, next) => {
   try {
     const { email, password } = req.body ?? {};
 
-    if (!email || !password) {
-      throw new HttpError(400, "validation");
+    // Validazione di TIPO prima di usare i valori (finding B-02): prima
+    // `email.toLowerCase()` su un non-string (es. `{"email": 123}`)
+    // faceva saltare la route con un 500 invece di un 400 pulito.
+    const emailCheck = validateEmail(email);
+    if (!emailCheck.ok) {
+      throw new HttpError(400, "validation", { field: "email", message: emailCheck.error });
+    }
+    const passwordCheck = validatePassword(password);
+    if (!passwordCheck.ok) {
+      throw new HttpError(400, "validation", {
+        field: "password",
+        message: passwordCheck.error,
+      });
     }
 
     const found = await prisma.user.findUnique({
-      where: { email: email.toLowerCase().trim() },
+      where: { email: emailCheck.value },
     });
 
-    if (!found) {
-      throw new HttpError(401, "unauthorized");
-    }
+    // TIMING COSTANTE (finding B-13): se l'utente non esiste si esegue
+    // comunque un confronto bcrypt, contro un hash finto. Senza questo,
+    // "utente inesistente" rispondeva molto più in fretta di "password
+    // sbagliata": un attaccante poteva enumerare gli account registrati.
+    const hash = found?.passwordHash ?? DUMMY_HASH;
+    const ok = await bcrypt.compare(passwordCheck.value, hash);
 
-    const ok = await bcrypt.compare(password, found.passwordHash);
-    if (!ok) {
+    if (!found || !ok) {
       throw new HttpError(401, "unauthorized");
     }
 

@@ -47,7 +47,7 @@ export interface ReconcileResult {
 /**
  * Metadati che vengono aggiornati dalla copia server.
  *
- * Solo i campi "di contenuto": il `filePath` e l'`addedAt` del server
+ * Solo i campi "di contenuto": il path del file e l'`addedAt` del server
  * non hanno senso in una coda client (e `favoriteable` viene ricalcolato
  * dal server perché dipende dall'edizione Pirate Day attiva).
  */
@@ -59,7 +59,7 @@ function withFreshMeta(local: Track, server: Track): Track {
     year: server.year,
     genres: server.genres,
     durationSeconds: server.durationSeconds,
-    coverPath: server.coverPath,
+    coverMime: server.coverMime,
     favoriteable: server.favoriteable,
   };
 }

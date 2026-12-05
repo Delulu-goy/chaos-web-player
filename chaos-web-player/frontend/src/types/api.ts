@@ -17,13 +17,21 @@ export interface AuthResponse {
 
 export interface Track {
   id: ID;
-  filePath: string;
   title: string;
   artist: string;
   year: number | null;
   genres: string[] | null;
   durationSeconds: number | null;
-  coverPath: string | null;
+  /**
+   * MIME type della cover ("image/jpeg", "image/png", …) o null se il brano
+   * non ha cover.
+   *
+   * NON è un path: il backend non espone più `filePath`/`coverPath` (sono
+   * path ASSOLUTI del filesystem del server). La cover si scarica sempre
+   * da `/api/tracks/:id/cover`; questo campo dice solo SE c'è e di che
+   * tipo è (serve al MediaSession API per dichiarare l'artwork).
+   */
+  coverMime: string | null;
   addedAt: string;
   /**
    * False se il brano NON è preferitabile (brani del Pirate Day,

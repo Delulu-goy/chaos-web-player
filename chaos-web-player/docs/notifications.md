@@ -110,7 +110,7 @@ Cookie: token=<JWT>
 case-insensitive) ed è un'**env var del server**:
 
 ```
-Setup Node.js App → Environment variables →  ADMIN_EMAILS=am3d3o.casella@gmail.com
+Setup Node.js App → Environment variables →  ADMIN_EMAILS=admin@esempio.chaosroom.online
 ```
 
 Se la variabile **non è impostata, nessuno è admin**: l'endpoint resta
@@ -152,7 +152,7 @@ Il formato degli errori è quello del middleware globale
 # 1) login come admin e riprendi il cookie di sessione dalla risposta
 curl -i -X POST https://radio.chaosroom.online/api/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"email":"am3d3o.casella@gmail.com","password":"..."}'
+  -d '{"email":"admin@esempio.chaosroom.online","password":"..."}'
 # → Set-Cookie: token=<JWT>; Path=/; HttpOnly; Secure; SameSite=Lax
 
 # 2) notifica broadcast a tutti
@@ -216,7 +216,7 @@ SMOKE_BASE_URL=https://radio.chaosroom.online node scripts/smoke-test.mjs
 
 # con anche i casi admin (crea e poi cancella una notifica custom)
 SMOKE_BASE_URL=https://radio.chaosroom.online \
-SMOKE_ADMIN_EMAIL=am3d3o.casella@gmail.com \
+SMOKE_ADMIN_EMAIL=admin@esempio.chaosroom.online \
 SMOKE_ADMIN_PASSWORD='<password>' \
 node scripts/smoke-test.mjs
 ```

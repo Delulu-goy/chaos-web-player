@@ -1,17 +1,28 @@
-// Test connessione MySQL diretta via mysql2
+// Test connessione MySQL diretta.
+//
+// Usa il driver `mariadb` (dipendenza di produzione) e la configurazione
+// condivisa `src/lib/dbConfig.js`: prima usava `mysql2`, che NON è una
+// dipendenza del progetto (lo script non poteva funzionare) e una password
+// hardcoded.
+//
+// Uso:
+//   node --env-file=.env test-conn.mjs
 
-import mysql from "mysql2/promise";
+import { createConnection } from "mariadb";
+import { loadEnv } from "./scripts/_shared.mjs";
+import { dbConfig } from "./src/lib/dbConfig.js";
 
-const conn = await mysql.createConnection({
-  host: "127.0.0.1",
-  port: 3306,
-  user: "chaos_app",
-  password: "devpass",
-  database: "chaos_radio",
-  connectTimeout: 5000,
+loadEnv();
+
+const conn = await createConnection({
+  ...dbConfig(),
+  connectTimeout: 10000,
 });
 
-const [rows] = await conn.execute("SELECT VERSION() as v");
-console.log("MySQL OK, version:", rows[0].v);
-
-await conn.end();
+try {
+  const rows = await conn.query("SELECT VERSION() AS v, DATABASE() AS db");
+  const row = Array.isArray(rows) ? rows[0] : rows;
+  console.log("MySQL OK:", row);
+} finally {
+  await conn.end();
+}

@@ -23,6 +23,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createConnection } from "mariadb";
 import { loadEnv } from "./_shared.mjs";
+import { dbConfig } from "../src/lib/dbConfig.js";
+import { splitStatements } from "./lib/sql.mjs";
 
 loadEnv();
 
@@ -43,49 +45,10 @@ const ALREADY_EXISTS = new Set([
 ]);
 
 /**
- * Split di uno script SQL in singole istruzioni.
- * Toglie i commenti `--` e separa su `;`, ignorando i `;` dentro stringhe.
- * @param {string} sql
- * @returns {string[]}
- */
-export function splitStatements(sql) {
-  const withoutComments = sql
-    .split("\n")
-    .filter((line) => !line.trim().startsWith("--"))
-    .join("\n");
-
-  const statements = [];
-  let current = "";
-  let quote = null;
-
-  for (const ch of withoutComments) {
-    if (quote) {
-      current += ch;
-      if (ch === quote && current[current.length - 2] !== "\\") quote = null;
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === "`") {
-      quote = ch;
-      current += ch;
-      continue;
-    }
-    if (ch === ";") {
-      if (current.trim()) statements.push(current.trim());
-      current = "";
-      continue;
-    }
-    current += ch;
-  }
-  if (current.trim()) statements.push(current.trim());
-
-  return statements;
-}
-
-/**
  * Elenco delle migration presenti nella cartella, in ordine.
  * @returns {Array<{name: string, file: string}>}
  */
-function listMigrations() {
+export function listMigrations() {
   if (!fs.existsSync(MIGRATIONS_DIR)) return [];
   return fs
     .readdirSync(MIGRATIONS_DIR, { withFileDirectories: true })
@@ -126,11 +89,7 @@ async function main() {
   }
 
   const conn = await createConnection({
-    host: process.env.DB_HOST ?? "127.0.0.1",
-    port: parseInt(process.env.DB_PORT ?? "3306", 10),
-    user: process.env.DB_USER ?? "chaos_app",
-    password: process.env.DB_PASSWORD ?? "devpass",
-    database: process.env.DB_NAME ?? "chaos_radio",
+    ...dbConfig(),
     connectTimeout: 15000,
   });
 
@@ -187,7 +146,15 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error("[migrate] FATAL", err);
-  process.exitCode = 1;
-});
+// Il runner parte solo se questo file è il punto d'ingresso: altri
+// script (es. `setup-test-db.mjs`) lo importano per riusarne
+// `splitStatements`/`listMigrations` senza applicare le migration.
+const isEntryPoint =
+  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isEntryPoint) {
+  main().catch((err) => {
+    console.error("[migrate] FATAL", err);
+    process.exitCode = 1;
+  });
+}

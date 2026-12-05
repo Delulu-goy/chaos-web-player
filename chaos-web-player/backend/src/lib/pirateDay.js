@@ -15,6 +15,37 @@ import prisma from "../db.js";
 import { isPathInside, pirateDayDir } from "./paths.js";
 
 /**
+ * MIME type della cover, dedotto dall'estensione del file.
+ *
+ * Il frontend non deve MAI vedere il path della cover (è un path assoluto
+ * del filesystem del server): usa sempre `/api/tracks/:id/cover`. Qui si
+ * espone solo il tipo MIME, che serve al MediaSession API per dichiarare
+ * l'artwork con il Content-Type giusto.
+ *
+ * @param {string|null|undefined} coverPath
+ * @returns {string|null}
+ */
+export function coverMimeFor(coverPath) {
+  if (!coverPath || typeof coverPath !== "string") return null;
+  const ext = coverPath.slice(coverPath.lastIndexOf(".") + 1).toLowerCase();
+  switch (ext) {
+    case "jpg":
+    case "jpeg":
+      return "image/jpeg";
+    case "png":
+      return "image/png";
+    case "webp":
+      return "image/webp";
+    case "gif":
+      return "image/gif";
+    case "avif":
+      return "image/avif";
+    default:
+      return null;
+  }
+}
+
+/**
  * Insieme degli ID dei brani che appartengono a una playlist PIRATE_DAY.
  * @param {import("@prisma/client").PrismaClient} [client]
  * @returns {Promise<Set<number>>}
@@ -68,7 +99,14 @@ export function isFavoriteable(track, pirateDayIds) {
 }
 
 /**
- * DTO del brano: il record Prisma + il flag `favoriteable`.
+ * DTO del brano: i campi pubblici del record + il flag `favoriteable`.
+ *
+ * NON espone `filePath` né `coverPath`: sono path ASSOLUTI del filesystem
+ * del server (es. /home/<user>/radio.chaosroom.online/.../private/audio/...)
+ * e mandarli a ogni client autenticato è information disclosure (finding
+ * B-03). Al posto della cover si espone il solo MIME type, ricavato
+ * dall'estensione: il frontend scarica sempre la cover da
+ * `/api/tracks/:id/cover`, non dal path.
  *
  * Il frontend usa il flag per NON renderizzare il cuore dei preferiti
  * sui brani non preferitabili (invariante I3).
@@ -78,5 +116,11 @@ export function isFavoriteable(track, pirateDayIds) {
  * @returns {object}
  */
 export function toTrackDto(track, pirateDayIds) {
-  return { ...track, favoriteable: isFavoriteable(track, pirateDayIds) };
+  if (!track) return track;
+  const { filePath, coverPath, ...rest } = track;
+  return {
+    ...rest,
+    coverMime: coverMimeFor(coverPath),
+    favoriteable: isFavoriteable(track, pirateDayIds),
+  };
 }

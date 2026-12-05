@@ -1,27 +1,27 @@
 // Chaos Radio — Prisma client singleton con driver adapter MariaDB
 // Prisma 7 richiede driver adapter esplicito per connettersi al DB.
+//
+// La configurazione viene da `src/lib/dbConfig.js`: UNA sola convenzione
+// (DB_* canonici, DATABASE_URL accettato in alternativa, nessuna password
+// di fallback nel codice).
 
 import { PrismaClient } from "../generated/prisma/client.ts";
 import { PrismaMariaDb } from "@prisma/adapter-mariadb";
+import { dbAdapterOptions } from "./lib/dbConfig.js";
 
 // Singleton: in dev con nodemon il modulo viene ricaricato, ma il client va creato una sola volta
 // per non saturare il connection pool di MySQL.
 const globalForPrisma = globalThis;
 
 function createPrismaClient() {
+  const options = dbAdapterOptions();
   console.log("[db.js] env:", {
-    DB_HOST: process.env.DB_HOST,
-    DB_PORT: process.env.DB_PORT,
-    DB_USER: process.env.DB_USER,
-    DB_NAME: process.env.DB_NAME,
+    DB_HOST: options.host,
+    DB_PORT: options.port,
+    DB_USER: options.user,
+    DB_NAME: options.database,
   });
-  const adapter = new PrismaMariaDb({
-    host: process.env.DB_HOST ?? "127.0.0.1",
-    port: parseInt(process.env.DB_PORT ?? "3306", 10),
-    user: process.env.DB_USER ?? "chaos_app",
-    password: process.env.DB_PASSWORD ?? "devpass",
-    database: process.env.DB_NAME ?? "chaos_radio",
-  });
+  const adapter = new PrismaMariaDb(options);
   console.log("[db.js] adapter:", typeof adapter, adapter?.adapterName);
 
   return new PrismaClient({

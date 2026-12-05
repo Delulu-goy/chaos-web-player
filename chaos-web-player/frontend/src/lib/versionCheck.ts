@@ -19,6 +19,15 @@ export interface VersionInfo {
 }
 
 /**
+ * Timeout del controllo di versione (ms).
+ *
+ * Senza timeout una richiesta appesa lasciava il banner di skew in
+ * uno stato indefinito e il polling bloccato (finding F-13). 8 s sono
+ * abbondanti per un endpoint che risponde "contract + sha".
+ */
+export const VERSION_TIMEOUT_MS = 8000;
+
+/**
  * Chiede la versione al server.
  *
  * L'URL passa da `API_BASE` (non da "/api" hardcoded): se un giorno
@@ -27,10 +36,18 @@ export interface VersionInfo {
  * contratto muore in silenzio (404) e lo skew non viene più visto.
  */
 export async function fetchVersion(): Promise<VersionInfo> {
-  const res = await fetch(`${API_BASE}/version`, {
-    credentials: "include",
-    headers: { Accept: "application/json" },
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), VERSION_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/version`, {
+      credentials: "include",
+      headers: { Accept: "application/json" },
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
   if (!res.ok) throw new Error(`version check fallito (${res.status})`);
 
   const data = (await res.json()) as Partial<VersionInfo>;

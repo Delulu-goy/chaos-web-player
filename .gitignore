@@ -103,6 +103,18 @@ temp/
 coverage/
 .nyc_output/
 
+# Artefatti Playwright (test end-to-end)
+**/playwright-report/
+**/blob-report/
+**/test-results/
+
+# NOTA sui test: i file di test NON sono ignorati, e non devono esserlo.
+# Sono la suite di regressione della campagna di debug pre-lancio: ogni
+# difetto chiuso ha il suo test (vedi chaos-web-player/docs/debug/bugs.md),
+# e la CI li esegue (`npm run test:unit`, `test:integration`, `npm test`).
+# Ignorarli romperebbe la CI in silenzio (vitest esce con errore quando
+# non trova file di test) e perderebbe le regressioni.
+
 # Prisma migrations SQLite di sviluppo locale (se usate)
 **/prisma/*.db
 **/prisma/*.db-journal

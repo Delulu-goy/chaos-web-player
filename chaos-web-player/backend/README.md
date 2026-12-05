@@ -97,10 +97,26 @@ Base: `/api`. Tutti richiedono autenticazione (cookie `token` httpOnly) tranne:
 - `GET /api/debug` (pubblico: processo, env check, `git.sha`, strumenti di sistema)
 - `GET /api/avatars/:file` (pubblico: avatar del curatore del Pirate Day)
 
-> `GET /api/debug` espone anche `DB_HOST`, `DB_USER`, `DB_NAME` e la
-> **lunghezza** del JWT secret (non il valore). È una diagnostica utile
-> (serve a capire quale codice sta girando), ma è information disclosure:
-> da proteggere se il dominio diventa pubblico per davvero.
+> `GET /api/debug` è **protetto**: richiede l'header `X-Debug-Key` con lo
+> stesso valore di `DEBUG_KEY` (confronto a tempo costante).
+>
+> - `DEBUG_KEY` **non impostata** → la rotta risponde **404**: non
+>   esiste. Un deploy che dimentica la chiave non lascia un endpoint
+>   aperto (fail-closed).
+> - chiave sbagliata o assente → **404** (non 401/403: dal punto di
+>   vista di chi scansiona la rotta non deve risultare che esista).
+>
+> Espone `DB_HOST`, `DB_USER`, `DB_NAME`, `DB_PORT`, il cwd, il PID e la
+> **lunghezza** del JWT secret (non il valore): è una diagnostica utile
+> (serve a capire quale codice sta girando) ma è information disclosure,
+> quindi va protetta.
+>
+> La chiave si imposta nel file `.env` dell'application root (non nel
+> pannello cPanel: lì sarebbe leggibile da tutti i task).
+>
+> ```bash
+> curl -s -H "X-Debug-Key: $DEBUG_KEY" https://radio.chaosroom.online/api/debug
+> ```
 
 ### Header `X-Chaos-Contract`
 
@@ -300,10 +316,15 @@ POST /api/auth/logout    (auth)                           → 204 + Clear-Cookie
 GET  /api/auth/me         (auth)                           → 200 { user }
 ```
 
-`/auth/login` e `/auth/register` sono protetti da un rate limit: **5
+`/auth/login` e `/auth/register` sono protetti da un rate limit: **20
 richieste ogni 15 minuti per IP** in produzione, configurabile con
-`AUTH_RATE_LIMIT_MAX` (lo smoke test ne fa 7 → in produzione va alzato o
-si aspetta la fine della finestra).
+`AUTH_RATE_LIMIT_MAX`.
+
+Il default è 20 (decisione del 2026-12-05): 5 era troppo stretto per un
+servizio pubblico — su una IP condivisa (NAT aziendale, CGNAT degli
+operatori mobili) il login legittimo finiva in 429. 20 resta stretto
+abbastanza da non rendere utile il brute force (3000 tentativi per 15
+minuti per IP).
 
 ## Vincoli Prisma 7 / driver adapter
 
@@ -324,11 +345,12 @@ backend/
 ├── prisma/
 │   ├── schema.prisma        # 7 modelli + 2 enum
 │   └── migrations/          # versionate, applicate in prod via phpMyAdmin import
-├── prisma7.config.ts        # config Prisma 7 (DATABASE_URL)
+├── prisma7.config.ts        # config Prisma 7 (URL derivata da DB_* / DATABASE_URL)
 ├── generated/
 │   └── prisma/              # client TS generato (committato, gitignored per build future)
 ├── src/
-│   ├── index.js             # Express entry: helmet, CORS, routes, static serving, SPA fallback, /api/debug
+│   ├── app.js               # costruzione dell'app Express (Nessun listener: è il punto di aggancio dei test)
+│   ├── index.js             # entry point: avvia l'app (helmet, CORS, routes, static, SPA fallback, /api/debug)
 │   ├── db.js                # Prisma singleton + driver adapter MariaDB
 │   ├── lib/
 │   │   ├── jwt.js           # sign/verify HS256, fail-fast se SECRET mancante
@@ -342,7 +364,7 @@ backend/
 │   │   ├── auth.js          # requireAuth (legge cookie, popola req.user)
 │   │   ├── admin.js         # requireAdmin (email in ADMIN_EMAILS; vuoto = endpoint chiuso)
 │   │   ├── error.js         # HttpError + errorHandler (Prisma-aware: P2002, P2025, 4xx del body parser)
-│   │   └── rateLimit.js     # authRateLimit (5/15min prod, AUTH_RATE_LIMIT_MAX) + streamRateLimit + notificationsRateLimit
+│   │   └── rateLimit.js     # authRateLimit (20/15min prod, AUTH_RATE_LIMIT_MAX) + streamRateLimit + notificationsRateLimit
 │   └── routes/
 │       ├── auth.routes.js
 │       ├── tracks.routes.js
@@ -498,7 +520,7 @@ Serve a capire cosa si può usare su quel server. La stessa sonda è anche in `.
 caso di Passenger, dove `git` non è nel PATH). Con questo campo la trappola
 "frontend nuovo, backend vecchio" è visibile al primo colpo d'occhio.
 
-> **Attenzione**: `/api/debug` è **pubblico** (nessun auth) e restituisce anche `DB_HOST`, `DB_USER`, `DB_NAME`, `DB_PORT` e la **lunghezza** del JWT secret. Il valore del secret non viene esposto, quindi il rischio è basso, ma è information disclosure inutile su un dominio pubblico. Da proteggere (token / allowlist IP / rimozione in produzione).
+> **Attenzione**: `/api/debug` è **protetto** dall'header `X-Debug-Key` (vedi "Endpoint API"). Senza `DEBUG_KEY` configurata la rotta non esiste (404).
 - **Smoke test E2E** (`scripts/smoke-test.mjs`): verifiche automatizzate sugli endpoint principali (auth, tracks, favorites, playlists, notifications, Range request, waveform, regole Pirate Day). Da usare prima di ogni deploy in prod:
 
   ```bash
@@ -512,7 +534,8 @@ caso di Passenger, dove `git` non è nel PATH). Con questo campo la trappola
   SMOKE_BASE_URL=https://radio.chaosroom.online npm run test:smoke
   ```
 
-  In produzione il rate limit su `/auth/*` (5 req / 15 min per IP) viene
-  esaurito dal test stesso: i check che lo toccano diventano **skip** (non
-  fallimenti) e il test si ferma con un messaggio esplicito. Per eseguirlo
-  per intero serve `AUTH_RATE_LIMIT_MAX=20` nel pannello env vars.
+  In produzione il rate limit su `/auth/*` (20 req / 15 min per IP) può
+  essere esaurito dal test stesso: i check che lo toccano diventano
+  **skip** (non fallimenti) e il test si ferma con un messaggio esplicito.
+  Per eseguirlo per intero serve `AUTH_RATE_LIMIT_MAX` abbastanza alto
+  (≥ 30) nel pannello env vars.

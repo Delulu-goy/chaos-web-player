@@ -32,7 +32,21 @@ export class ApiError extends Error {
 
 type RequestInitWithJson = Omit<RequestInit, "body"> & {
   body?: unknown;
+  /** Timeout in ms per questa richiesta (default: DEFAULT_TIMEOUT_MS). */
+  timeoutMs?: number;
 };
+
+/**
+ * Timeout di default delle richieste (ms).
+ *
+ * Senza timeout una richiesta appesa (rete instabile, host condiviso
+ * che non risponde) lasciava lo stato "caricamento" attivo PER SEMPRE:
+ * nessun errore, nessun toast, nessun retry (finding F-12).
+ *
+ * 20 s è abbondante per le API del backend (che rispondono in pochi
+ * ms) e abbastanza corto da non sembrare un'app "appesa".
+ */
+export const DEFAULT_TIMEOUT_MS = 20_000;
 
 /** Endpoint pubblici che NON triggerano auth-expired su 401. */
 const PUBLIC_PATHS = ["/auth/me", "/auth/login", "/auth/register", "/auth/logout"];
@@ -53,16 +67,38 @@ async function request<T>(
     headers.set("Content-Type", "application/json");
   }
 
-  const response = await fetch(url, {
-    ...init,
-    method,
-    credentials: "include",
-    headers,
-    body:
-      init.body === undefined || init.body instanceof FormData
-        ? (init.body as BodyInit | undefined)
-        : JSON.stringify(init.body),
-  });
+  // Timeout: `AbortSignal.timeout` non è supportato ovunque (Safari
+  // < 16), quindi si usa un AbortController manuale con `signal` se il
+  // chiamante ne ha già passato uno.
+  const { timeoutMs: requestedTimeout, ...fetchInit } = init;
+  const timeoutMs = requestedTimeout ?? DEFAULT_TIMEOUT_MS;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const signal = fetchInit.signal ?? controller.signal;
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...fetchInit,
+      method,
+      credentials: "include",
+      headers,
+      signal,
+      body:
+        init.body === undefined || init.body instanceof FormData
+          ? (init.body as BodyInit | undefined)
+          : JSON.stringify(init.body),
+    });
+  } catch (err) {
+    // Timeout o rete irraggiungibile: un ApiError con lo stesso
+    // contratto degli altri errori (i caller fanno `instanceof ApiError`).
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new ApiError(0, "timeout", { timeoutMs });
+    }
+    throw new ApiError(0, "network_error", err instanceof Error ? err.message : undefined);
+  } finally {
+    clearTimeout(timer);
+  }
 
   // 401 globale: se non è un endpoint pubblico, dispatch evento
   if (response.status === 401 && !isPublicPath(path)) {

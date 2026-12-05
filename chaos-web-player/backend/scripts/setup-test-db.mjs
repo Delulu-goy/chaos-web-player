@@ -1,0 +1,88 @@
+// Chaos Radio — Prepara il database per i test di integrazione
+//
+// Crea il database di test (di default `chaos_radio_test`) e ci applica
+// le migration. Idempotente: si può rieseguire senza effetti.
+//
+// Uso:
+//   node --env-file=.env scripts/setup-test-db.mjs
+//   TEST_DB_NAME=altro_nome node scripts/setup-test-db.mjs
+//
+// Nota: i test NON usano il database di sviluppo (`chaos_radio`): hanno
+// un database dedicato, così possono creare e cancellare righe senza
+// toccare i dati veri.
+
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createConnection } from "mariadb";
+import { loadEnv } from "./_shared.mjs";
+import { dbConfig } from "../src/lib/dbConfig.js";
+import { splitStatements } from "./lib/sql.mjs";
+import { listMigrations } from "./apply-migrations.mjs";
+
+loadEnv();
+
+const TEST_DB_NAME = process.env.TEST_DB_NAME ?? "chaos_radio_test";
+const ALREADY_EXISTS = new Set([
+  "ER_DUP_FIELDNAME",
+  "ER_DUP_KEYNAME",
+  "ER_FK_DUP_NAME",
+  "ER_TABLE_EXISTS_ERROR",
+  "ER_DUP_ENTRY",
+]);
+
+const cfg = dbConfig();
+const { database, ...serverCfg } = cfg;
+
+// 1. Crea il database (se non esiste).
+{
+  const conn = await createConnection({ ...serverCfg, connectTimeout: 15000 });
+  try {
+    await conn.query(
+      `CREATE DATABASE IF NOT EXISTS \`${TEST_DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`,
+    );
+    console.log(`[setup-test-db] database ${TEST_DB_NAME} pronto`);
+  } finally {
+    await conn.end();
+  }
+}
+
+// 2. Applica le migration (stesso runner idempotente del deploy).
+//    `DB_NAME` sovrascrive il campo "database" della configurazione.
+process.env.DB_NAME = TEST_DB_NAME;
+const testCfg = dbConfig();
+
+const conn = await createConnection({ ...testCfg, connectTimeout: 15000 });
+try {
+  await conn.query(
+    `CREATE TABLE IF NOT EXISTS schema_migrations (
+       name VARCHAR(191) NOT NULL,
+       applied_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+       PRIMARY KEY (name)
+     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  );
+
+  const applied = new Set();
+  const rows = await conn.query("SELECT name FROM schema_migrations");
+  for (const r of rows) applied.add(String(r.name));
+
+  for (const migration of listMigrations()) {
+    if (applied.has(migration.name)) continue;
+    const sql = fs.readFileSync(migration.file, "utf8");
+    for (const statement of splitStatements(sql)) {
+      try {
+        await conn.query(statement);
+      } catch (err) {
+        if (ALREADY_EXISTS.has(err.code)) continue;
+        throw err;
+      }
+    }
+    await conn.query("INSERT IGNORE INTO schema_migrations (name) VALUES (?)", [
+      migration.name,
+    ]);
+    console.log(`[setup-test-db] migration ${migration.name} applicata`);
+  }
+  console.log("[setup-test-db] ✓ done");
+} finally {
+  await conn.end();
+}

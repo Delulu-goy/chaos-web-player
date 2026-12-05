@@ -227,7 +227,7 @@ export default function CoverCarousel({
         // Il bottone compare solo a copertina già insediata a lato: durante
         // lo scorrimento non deve sottrarre i click alla copertina centrale.
         const isSide = abs >= 0.9;
-        const coverUrl = track.coverPath ? trackCoverUrl(track.id) : null;
+        const coverUrl = track.coverMime ? trackCoverUrl(track.id) : null;
 
         const style: CSSProperties = {
           transform: `translate(-50%, -50%) translateX(${translate}%) scale(${scale})`,

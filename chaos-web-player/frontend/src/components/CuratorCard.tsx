@@ -1,6 +1,7 @@
 // Chaos Radio — CuratorCard (profilo del curatore in Pirate Day)
 
 import { Music, PlayCircle, Cloud, Camera, User } from "lucide-react";
+import { safeExternalUrl, safeImageSrc } from "../lib/safeUrl";
 import type { Curator, CuratorLinks } from "../types/api";
 
 // lucide-react non include icone brand (Spotify/YT/IG):
@@ -17,10 +18,14 @@ type CuratorLinkKey = keyof typeof ICONS;
 /**
  * Normalizza i link del curatore.
  *
- * Restituisce solo le piattaforme note (quelle con un'icona) e solo i
- * valori stringa. I dati legacy in formato array (`[{type, url}]`, usato
- * dal vecchio seed) farebbero crashare il render (`ICONS["0"]` undefined):
- * qui vengono scartati.
+ * Restituisce solo le piattaforme note (quelle con un'icona), solo i
+ * valori stringa e SOLO gli URL con schema sicuro (http/https o path
+ * interno): i link arrivano dal server e un `javascript:` eseguirebbe
+ * codice al clic (finding F-14).
+ *
+ * I dati legacy in formato array (`[{type, url}]`, usato dal vecchio
+ * seed) farebbero crashare il render (`ICONS["0"]` undefined): qui
+ * vengono scartati.
  */
 function normalizeLinks(links: CuratorLinks | null | undefined) {
   if (!links || typeof links !== "object") return [];
@@ -31,7 +36,9 @@ function normalizeLinks(links: CuratorLinks | null | undefined) {
   for (const [platform, value] of Object.entries(raw)) {
     if (!(platform in ICONS)) continue;
     if (typeof value !== "string" || !value.trim()) continue;
-    entries.push([platform as CuratorLinkKey, value]);
+    const safe = safeExternalUrl(value);
+    if (!safe) continue;
+    entries.push([platform as CuratorLinkKey, safe]);
   }
   return entries;
 }
@@ -44,6 +51,8 @@ export default function CuratorCard({ curator }: CuratorCardProps) {
   if (!curator.name) return null;
 
   const linkEntries = normalizeLinks(curator.links);
+  // L'avatar arriva dal server: stesso controllo di schema dei link.
+  const avatarSrc = safeImageSrc(curator.avatar);
 
   return (
     <div className="border-t border-white/10 pt-6">
@@ -56,9 +65,9 @@ export default function CuratorCard({ curator }: CuratorCardProps) {
       <div className="mt-4 flex items-start gap-4">
         {/* Avatar */}
         <div className="h-14 w-14 shrink-0 overflow-hidden rounded-full bg-neutral-800">
-          {curator.avatar ? (
+          {avatarSrc ? (
             <img
-              src={curator.avatar}
+              src={avatarSrc}
               alt={curator.name}
               className="h-full w-full object-cover"
             />

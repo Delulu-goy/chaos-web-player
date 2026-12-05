@@ -257,7 +257,7 @@ export function useAudioEngine() {
       title: currentTrack.title,
       artist: currentTrack.artist,
       album: "Chaos Radio",
-      ...(currentTrack.coverPath
+      ...(currentTrack.coverMime
         ? {
             artwork: [
               {
@@ -267,10 +267,8 @@ export function useAudioEngine() {
                 // una cover PNG (quando sull'host non c'è un convertitore
                 // per il JPEG). Dichiarare "image/jpeg" su un PNG è
                 // sbagliato: alcuni sistemi di lock screen rifiutano
-                // l'artwork.
-                type: currentTrack.coverPath.toLowerCase().endsWith(".png")
-                  ? "image/png"
-                  : "image/jpeg",
+                // l'artwork. Il MIME arriva dal backend (`coverMime`).
+                type: currentTrack.coverMime,
               },
             ],
           }

@@ -14,13 +14,56 @@ import path from "node:path";
 /** Valore di default della cartella del Pirate Day (relativo alla cwd). */
 export const PIRATE_DAY_DIR_DEFAULT = "private/audio/pirate-day";
 
+/** Valore di default della libreria audio (relativo alla cwd). */
+export const MUSIC_DIR_DEFAULT = "private/audio";
+
+/** Valore di default della cartella delle cover (relativo alla cwd). */
+export const COVERS_DIR_DEFAULT = "private/covers";
+
+/**
+ * Risolve una env var di directory: assoluta → usata così com'è,
+ * relativa → risolta rispetto alla cwd (che in produzione è
+ * l'application root del backend, la stessa degli script CLI).
+ *
+ * @param {string} name nome della env var
+ * @param {string} fallback default relativo alla cwd
+ * @returns {string} path assoluto
+ */
+function resolveDirEnv(name, fallback) {
+  const raw = process.env[name] || fallback;
+  return path.isAbsolute(raw) ? raw : path.resolve(process.cwd(), raw);
+}
+
+/**
+ * Cartella della libreria audio (la "libreria fisica").
+ *
+ * È la root entro cui l'API può servire un brano: `GET /api/tracks/:id/stream`
+ * rifiuta i path fuori da qui (finding B-04 — prima non c'era nessun
+ * controllo di contenimento sui path presi dal DB).
+ *
+ * @returns {string} path assoluto
+ */
+export function musicDir() {
+  return resolveDirEnv("MUSIC_DIR", MUSIC_DIR_DEFAULT);
+}
+
+/**
+ * Cartella delle cover.
+ *
+ * Root entro cui l'API può servire una cover (`GET /api/tracks/:id/cover`).
+ *
+ * @returns {string} path assoluto
+ */
+export function coversDir() {
+  return resolveDirEnv("COVERS_DIR", COVERS_DIR_DEFAULT);
+}
+
 /**
  * Cartella del Pirate Day.
  * @returns {string} path assoluto
  */
 export function pirateDayDir() {
-  const raw = process.env.PIRATE_DAY_DIR || PIRATE_DAY_DIR_DEFAULT;
-  return path.isAbsolute(raw) ? raw : path.resolve(process.cwd(), raw);
+  return resolveDirEnv("PIRATE_DAY_DIR", PIRATE_DAY_DIR_DEFAULT);
 }
 
 /**

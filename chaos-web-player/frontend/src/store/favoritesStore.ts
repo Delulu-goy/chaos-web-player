@@ -27,6 +27,26 @@ interface FavoritesState {
   reset: () => void;
 }
 
+/**
+ * Toggle in corso: id → stato desiderato (true = preferito).
+ *
+ * Un refetch dei preferiti che parte PRIMA del toggle e arriva DOPO
+ * portava con sé la lista vecchia e cancellava il toggle ottimistico
+ * (finding F-04): il cuore spariva e la richiesta al server era già
+ * stata fatta → stato locale e server in disaccordo.
+ *
+ * Tenendo qui i toggle in corso, il risultato del fetch viene MERGATO:
+ * la lista del server fa da base, i toggle in corso vengono riapplicati
+ * sopra.
+ */
+const pendingToggles = new Map<number, boolean>();
+
+/** Brano associato a un toggle in corso (serve per reinserirlo nella lista). */
+const pendingTracks = new Map<number, Track>();
+
+/** Contatore di mutazioni: serve a sapere se un fetch è partito prima di un toggle. */
+let mutationGeneration = 0;
+
 export const useFavoritesStore = create<FavoritesState>((set, get) => ({
   items: [],
   favoriteIds: new Set(),
@@ -35,13 +55,37 @@ export const useFavoritesStore = create<FavoritesState>((set, get) => ({
 
   fetch: async () => {
     set({ isLoading: true, error: null });
+    const generationAtStart = mutationGeneration;
     try {
       const tracks = await api.get<Track[]>("/favorites");
-      set({
-        items: tracks,
-        favoriteIds: new Set(tracks.map((t) => t.id)),
-        isLoading: false,
+      set(() => {
+        // Base: la lista del server.
+        let items = tracks;
+        let favoriteIds = new Set(tracks.map((t) => t.id));
+
+        // Merge: i toggle in corso hanno la precedenza (F-04).
+        for (const [id, desired] of pendingToggles) {
+          if (desired) {
+            if (!favoriteIds.has(id)) {
+              const track = pendingTracks.get(id);
+              if (track) items = [track, ...items];
+            }
+            favoriteIds.add(id);
+          } else {
+            items = items.filter((t) => t.id !== id);
+            favoriteIds.delete(id);
+          }
+        }
+
+        return { items, favoriteIds, isLoading: false };
       });
+
+      // Se nessun toggle è avvenuto mentre il fetch era in volo, la lista
+      // del server è completa: i toggle pendenti possono essere dimenticati.
+      if (mutationGeneration === generationAtStart) {
+        pendingToggles.clear();
+        pendingTracks.clear();
+      }
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         // Non loggato: reset silenzioso
@@ -84,6 +128,12 @@ export const useFavoritesStore = create<FavoritesState>((set, get) => ({
       ? [track, ...previousItems.filter((t) => t.id !== track.id)]
       : previousItems.filter((t) => t.id !== track.id);
 
+    // Il toggle è "in corso": un refetch che arriva adesso non deve
+    // cancellarlo (F-04).
+    mutationGeneration++;
+    pendingToggles.set(track.id, next);
+    pendingTracks.set(track.id, track);
+
     set({ favoriteIds: optimisticIds, items: optimisticItems });
 
     try {
@@ -95,6 +145,8 @@ export const useFavoritesStore = create<FavoritesState>((set, get) => ({
       return next;
     } catch (err) {
       // Rollback: ripristiniamo lo stato precedente, non quello ottimistico.
+      pendingToggles.delete(track.id);
+      pendingTracks.delete(track.id);
       set({ favoriteIds: previousIds, items: previousItems });
       if (err instanceof ApiError) {
         console.warn(`Favorite[${track.id}] toggle failed:`, err.code);
@@ -114,5 +166,10 @@ export const useFavoritesStore = create<FavoritesState>((set, get) => ({
     }
   },
 
-  reset: () => set({ items: [], favoriteIds: new Set(), error: null }),
+  reset: () => {
+    pendingToggles.clear();
+    pendingTracks.clear();
+    mutationGeneration++;
+    set({ items: [], favoriteIds: new Set(), error: null });
+  },
 }));

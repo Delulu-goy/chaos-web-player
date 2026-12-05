@@ -61,8 +61,8 @@ chaos web player/               ← ROOT DEL REPO (è qui .cpanel.yml)
 |---|---|
 | **Deploy: due copie del backend** | `.cpanel.yml` puntava a `$DEPLOY_ROOT/repo/chaos-web-player` mentre l'application root è `$DEPLOY_ROOT/chaos-web-player/backend`: la pipeline aggiornava una copia, Passenger ne eseguiva un'altra → **frontend nuovo + backend vecchio**, e i fix del backend non arrivavano mai. Ora `SOURCE_ROOT` coincide con l'application root e il restart viene verificato con `git.sha` |
 | **Preferiti sui brani Pirate Day** | I brani dell'edizione erano preferitabili (nessun 403 lato server) e mostravano un cuore che il backend rifiutava. Ora il server espone `favoriteable` su ogni brano (unico predicato, usato sia per il DTO sia per il 403) e il frontend non renderizza il cuore quando il flag è `false` |
-| **Endpoint /api/debug** | Espone `git.sha` (il commit in esecuzione, letto dai file `.git` perché sotto Passenger `git` non è nel PATH) e `env_check.PIRATE_DAY_DIR`: rende verificabile "quale codice sta girando" |
-| **Rate limit /auth/\*** | Configurabile con `AUTH_RATE_LIMIT_MAX` (default 5/15min): lo smoke test E2E faceva 7 chiamate `/auth/*` e non poteva mai passare in produzione |
+| **Endpoint /api/debug** | **PROTETTO**: richiede l'header `X-Debug-Key` (=`DEBUG_KEY` nella `.env` dell'application root). Senza chiave configurata la rotta **non esiste** (404). Espone `git.sha` (il commit in esecuzione, letto dai file `.git` perché sotto Passenger `git` non è nel PATH) e `env_check.PIRATE_DAY_DIR`: rende verificabile "quale codice sta girando" |
+| **Rate limit /auth/\*** | Configurabile con `AUTH_RATE_LIMIT_MAX` (**default 20/15min** in produzione, era 5: su una IP condivisa — NAT aziendale, CGNAT mobile — il login legittimo finiva in 429). Lo smoke test E2E faceva 7 chiamate `/auth/*` e non poteva mai passare in produzione |
 | **Errori 4xx** | Un body JSON malformato rispondeva **500** invece di 400: l'error handler ignorava lo status del body parser. Le richieste abortite dal client (seek/chiusura tab) non vengono più loggate come `[unhandled error]` |
 
 ### Ultimi interventi (sessione 2026-11-12/13)
@@ -184,13 +184,44 @@ vedono le stesse variabili:
 | `PORT` | `3001` | pannello + `.env` |
 | `NODE_ENV` | `production` | pannello + `.env` |
 | `PIRATE_DAY_DIR` | `/home/<user>/radio.chaosroom.online/chaos-web-player/backend/private/audio/pirate-day` (assoluto) | pannello + `.env` |
-| `AUTH_RATE_LIMIT_MAX` | opzionale (default 5): quante richieste `/auth/*` ogni 15 min per IP | pannello (o `.env` in dev) |
+| `AUTH_RATE_LIMIT_MAX` | opzionale (default 20): quante richieste `/auth/*` ogni 15 min per IP | pannello (o `.env` in dev) |
 | `ADMIN_EMAILS` | email degli admin, separate da virgola (default vuoto = **nessuno**): abilita `POST /api/notifications` | pannello (o `.env` in dev) |
 | `NOTIFICATIONS_RATE_LIMIT_MAX` | opzionale (default 30): quante notifiche custom ogni ora per IP | pannello (o `.env` in dev) |
+| `DEBUG_KEY` | **obbligatoria per la diagnostica**: protegge `GET /api/debug` (header `X-Debug-Key`). Senza, la rotta risponde 404 | **solo `.env`** dell'application root (non il pannello: lì è leggibile da tutti i task) |
+| `AVATARS_DIR` | `/home/<user>/radio.chaosroom.online/chaos-web-player/backend/private/avatars` (assoluto) | `.env` |
 
 Dopo aver cambiato una env var: `touch <application root>/tmp/restart.txt` e
-verifica con `curl -s https://radio.chaosroom.online/api/debug` →
+verifica con `curl -s -H "X-Debug-Key: $DEBUG_KEY" https://radio.chaosroom.online/api/debug` →
 `env_check.PIRATE_DAY_DIR` e `git.sha`.
+
+## Test
+
+La campagna di debug pre-lancio ha introdotto una test suite reale:
+**156 test backend** (`node --test`, zero dipendenze) e **41 test frontend**
+(vitest). I gate girano anche in CI (`.github/workflows/ci.yml`).
+
+```bash
+# Backend (Node 22: con Node ≥ 24 il driver mariadb non si connette)
+cd chaos-web-player/backend
+npm run test:setup          # una volta sola: crea chaos_radio_test + migration
+npm run test:unit           # 93 test, non richiedono il DB
+npm run test:integration    # 63 test, parlano con l'app su una porta vera
+npm run schema:check        # parità schema.prisma ↔ DB reale
+
+# Frontend
+cd chaos-web-player/frontend
+npm test                    # vitest
+npm run lint                # oxlint
+npx tsc -b                  # type-check
+```
+
+I test di integrazione montano l'app Express su una porta effettiva e ci
+parlano via HTTP: coprono davvero middleware, cookie, status e body. Se il
+database di test non è raggiungibile vengono **saltati** (col motivo
+stampato), non falliti.
+
+Materiale della campagna (registro dei difetti, matrice endpoint × stato,
+review delle 12 aree, criteri di go/no-go): **`docs/debug/`**.
 
 ## Caricare brani
 
@@ -247,23 +278,23 @@ Queste sono state tutte risolte e documentate per evitare di rifare gli stessi e
 
 3. **`VITE_API_URL` hardcoded in build**: `.env.local` (dev) ha priorità su `.env.production` in Vite. Se `.env.local` ha `http://localhost:3001/api`, la build di produzione punterà a localhost → 404. Fix: `.env.local` vuoto (commentato), `.env.production` vuoto → build usa default `/api` (relativo). **Ogni volta che modifichi `.env.local`, rebuilda il frontend.**
 
-4. **Dopo `git push`, aspettare 30+ secondi prima di testare** (cPanel Passenger ha cache aggressiva). Usa `curl -s https://radio.chaosroom.online/api/debug` per verificare che il nuovo codice sia in esecuzione.
+4. **Dopo `git push`, aspettare 30+ secondi prima di testare** (cPanel Passenger ha cache aggressiva). Usa `curl -s -H "X-Debug-Key: $DEBUG_KEY" https://radio.chaosroom.online/api/debug` per verificare che il nuovo codice sia in esecuzione.
 
 5. **`.cpanel.yml` viene eseguito automaticamente da cPanel Git Version Control** al pull. Crea le cartelle `private/`, installa deps, e fa `touch tmp/restart.txt` per restart Passenger.
 
 6. **`.gitignore` locale di Vite annulla l'eccezione di deploy** (commit `475ad1c`): `chaos-web-player/frontend/.gitignore` (Vite-generated) ha `dist/` che **sovrascrive** l'eccezione `!chaos-web-player/frontend/dist/` del `.gitignore` root. Risultato: i vecchi `dist/assets/*` e i font `.woff/.woff2` già tracciati venivano committati, ma i **nuovi bundle** generati da `npm run build` venivano bloccati silenziosamente. L'`index.html` committato referenziava i nuovi hash, ma quei file non esistevano nel repo → 404 in produzione → pagina completamente bianca. Fix: aggiunto `!dist/` anche nel `.gitignore` locale per ripristinare l'eccezione. **Regola operativa**: dopo ogni `npm run build`, controllare con `git ls-files --others --exclude-standard dist/`: se è vuoto ma `dist/index.html` cita nuovi hash `index-XXXX.js/.css`, il `.gitignore` sta bloccando i nuovi asset — aggiungere `!dist/` nel `.gitignore` locale della sotto-cartella.
 
-7. **Il deploy rilassava il backend solo alla fine**: la vecchia pipeline ricostruiva il frontend (1-2 minuti) e solo DOPO toccava `tmp/restart.txt`. Verificando `/api/debug` troppo presto si vedeva il processo **vecchio** (stesso `pid`, uptime in crescita) e si concludeva che "il deploy non ha funzionato". Ora la pipeline **non ricostruisce il frontend** (il `dist` è committato) → il restart arriva in pochi secondi. **Regola operativa**: dopo "Update from Remote", attendere che il deploy finisca e verificare con `curl -s https://radio.chaosroom.online/api/debug`: il segnale che il backend è stato ricaricato è un `pid` diverso, `uptime` azzerato e `git.sha` = commit appena pushato.
+7. **Il deploy rilassava il backend solo alla fine**: la vecchia pipeline ricostruiva il frontend (1-2 minuti) e solo DOPO toccava `tmp/restart.txt`. Verificando `/api/debug` troppo presto si vedeva il processo **vecchio** (stesso `pid`, uptime in crescita) e si concludeva che "il deploy non ha funzionato". Ora la pipeline **non ricostruisce il frontend** (il `dist` è committato) → il restart arriva in pochi secondi. **Regola operativa**: dopo "Update from Remote", attendere che il deploy finisca e verificare con `curl -s -H "X-Debug-Key: $DEBUG_KEY" https://radio.chaosroom.online/api/debug`: il segnale che il backend è stato ricaricato è un `pid` diverso, `uptime` azzerato e `git.sha` = commit appena pushato.
 
 8. **`Accept-Ranges: bytes` senza implementarlo è peggio che non dichiararlo**: la route dichiarava il supporto Range ma ignorava l'header, così il browser si metteva in modalità range e riceveva un 200 pieno — un download da 14,5 MB a ogni seek. Dichiarare `Accept-Ranges` solo se si risponde davvero con 206.
 
-9. **Su Stellar non c'è ffmpeg**, e i brani sono CBR 320 kbps: l'euristica "dimensione del frame ∝ energia" dà una linea piatta. Per generare waveform reali serve un decoder in-process (`mpg123-decoder`, build WASM). Verificare sempre cosa c'è sull'host (`GET /api/debug` → `tools`).
+9. **Su Stellar non c'è ffmpeg**, e i brani sono CBR 320 kbps: l'euristica "dimensione del frame ∝ energia" dà una linea piatta. Per generare waveform reali serve un decoder in-process (`mpg123-decoder`, build WASM). Verificare sempre cosa c'è sull'host (`GET /api/debug` → `tools`, con l'header `X-Debug-Key`).
 
 10. **Le migrazioni su Stellar non sono affidabili**: `prisma migrate deploy` usa lo stesso motore del client WASM di Prisma 7, che su quell'hosting non si scarica. Per questo la waveform è un **file** in `private/` e non una colonna: una colonna mancante farebbe fallire tutte le query su `tracks` e porterebbe giù l'app. Prima di aggiungere una colonna, pensare a cosa succede se la migration non viene applicata.
 
 11. **`private/` non era gitignorato**: i MP3 originali e i file derivati (cover, waveform) avrebbero potuto finire nel repo. Ora è in `backend/.gitignore`.
 
-12. **Due copie del backend (frontend nuovo, backend vecchio)**: `SOURCE_ROOT` in `.cpanel.yml` puntava a `$DEPLOY_ROOT/repo/chaos-web-player`, ma l'application root del Node.js App è `$DEPLOY_ROOT/chaos-web-player/backend`: la pipeline aggiornava una copia, il server ne eseguiva un'altra. Risultato: le correzioni del backend (es. il 403 sui preferiti dei brani Pirate Day) non arrivavano mai in produzione, mentre la UI sembrava aggiornata. **Regola operativa**: `SOURCE_ROOT` deve coincidere con il parent dell'application root (`$DEPLOY_ROOT/chaos-web-player`, senza `/repo`); dopo ogni deploy controllare `curl -s https://radio.chaosroom.online/api/debug` → `cwd` e `git.sha` (il SHA del commit in esecuzione).
+12. **Due copie del backend (frontend nuovo, backend vecchio)**: `SOURCE_ROOT` in `.cpanel.yml` puntava a `$DEPLOY_ROOT/repo/chaos-web-player`, ma l'application root del Node.js App è `$DEPLOY_ROOT/chaos-web-player/backend`: la pipeline aggiornava una copia, il server ne eseguiva un'altra. Risultato: le correzioni del backend (es. il 403 sui preferiti dei brani Pirate Day) non arrivavano mai in produzione, mentre la UI sembrava aggiornata. **Regola operativa**: `SOURCE_ROOT` deve coincidere con il parent dell'application root (`$DEPLOY_ROOT/chaos-web-player`, senza `/repo`); dopo ogni deploy controllare `curl -s -H "X-Debug-Key: $DEBUG_KEY" https://radio.chaosroom.online/api/debug` → `cwd` e `git.sha` (il SHA del commit in esecuzione).
 
 ## Script utili
 

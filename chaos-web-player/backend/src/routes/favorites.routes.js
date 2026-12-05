@@ -12,10 +12,27 @@ import {
   pirateDayTrackIds,
   toTrackDto,
 } from "../lib/pirateDay.js";
+import { parseIdParam } from "../lib/params.js";
 
 const router = Router();
 
 router.use(requireAuth);
+
+/**
+ * Id del brano dalla rotta: parsing STRICT (`parseInt("12abc")` → 12
+ * accettava richieste malformate — finding B-09).
+ *
+ * @param {string} raw
+ * @returns {number}
+ * @throws {HttpError} 400 se l'id non è un intero
+ */
+function trackIdFrom(raw) {
+  const id = parseIdParam(raw);
+  if (id === null) {
+    throw new HttpError(400, "validation", { field: "trackId" });
+  }
+  return id;
+}
 
 // GET /api/favorites
 //
@@ -48,10 +65,7 @@ router.get("/", async (req, res, next) => {
 // POST /api/favorites/:trackId
 router.post("/:trackId", async (req, res, next) => {
   try {
-    const trackId = parseInt(req.params.trackId, 10);
-    if (Number.isNaN(trackId)) {
-      throw new HttpError(400, "validation", { field: "trackId" });
-    }
+    const trackId = trackIdFrom(req.params.trackId);
 
     // Verifica che il track esista
     const track = await prisma.track.findUnique({ where: { id: trackId } });
@@ -87,10 +101,7 @@ router.post("/:trackId", async (req, res, next) => {
 // DELETE /api/favorites/:trackId
 router.delete("/:trackId", async (req, res, next) => {
   try {
-    const trackId = parseInt(req.params.trackId, 10);
-    if (Number.isNaN(trackId)) {
-      throw new HttpError(400, "validation", { field: "trackId" });
-    }
+    const trackId = trackIdFrom(req.params.trackId);
 
     // deleteMany non fallisce se non trova record
     await prisma.favorite.deleteMany({

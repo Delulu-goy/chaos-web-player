@@ -19,21 +19,32 @@ export class HttpError extends Error {
 }
 
 export function errorHandler(err, req, res, _next) {
+  // Guardia `headersSent`: se la risposta è già partita (streaming audio
+  // abortito, errori dopo il sendFile) non si può più scrivere un body:
+  // Express risponderebbe con "Cannot set headers after they are sent" e
+  // l'errore originale andrebbe perso. In quel caso si chiude la
+  // connessione (finding B-14).
+  const headersAlreadySent = res.headersSent;
+
   // Client che abbandona la richiesta (seek audio, chiusura della tab,
   // cambio brano): NON è un errore del server. Senza questo filtro lo
   // stderr.log si riempie di "[unhandled error] Request aborted" e
-  // nasconde i problemi veri.
+  // nasconde i problemi veri. Il messaggio resta in log a livello debug
+  // (finding B-14: prima l'errore veniva inghiottito senza nessuna
+  // traccia).
   if (
     err?.code === "ECONNABORTED" ||
     err?.type === "aborted" ||
     err?.message === "Request aborted"
   ) {
-    if (!res.headersSent) res.destroy();
+    console.debug("[client aborted]", req.method, req.originalUrl);
+    if (!headersAlreadySent) res.destroy();
     return;
   }
 
   // Errori app lanciati esplicitamente
   if (err instanceof HttpError) {
+    if (headersAlreadySent) return res.destroy();
     return res.status(err.status).json({
       error: err.code,
       ...(err.details ? { details: err.details } : {}),
@@ -43,12 +54,15 @@ export function errorHandler(err, req, res, _next) {
   // Errori Prisma conosciuti
   if (err instanceof Prisma.PrismaClientKnownRequestError) {
     if (err.code === "P2002") {
-      return res.status(409).json({
-        error: "conflict",
-        details: { target: err.meta?.target },
-      });
+      if (headersAlreadySent) return res.destroy();
+      // NESSUN dettaglio sul campo/colonna (finding B-06): `details.target`
+      // contiene il nome dell'indice o della colonna del DB, che
+      // rivelano lo schema a chiunque abbia registrato un'email già
+      // esistente. Il client riceve solo "conflict".
+      return res.status(409).json({ error: "conflict" });
     }
     if (err.code === "P2025") {
+      if (headersAlreadySent) return res.destroy();
       return res.status(404).json({ error: "not_found" });
     }
   }
@@ -60,12 +74,14 @@ export function errorHandler(err, req, res, _next) {
   // cosa correggere.
   const status = err.status ?? err.statusCode;
   if (typeof status === "number" && status >= 400 && status < 500) {
+    if (headersAlreadySent) return res.destroy();
     return res.status(status).json({
       error: status === 413 ? "payload_too_large" : "validation",
     });
   }
 
   // Tutto il resto: log + 500 generico
-  console.error("[unhandled error]", err);
+  console.error("[unhandled error]", req.method, req.originalUrl, err);
+  if (headersAlreadySent) return res.destroy();
   res.status(500).json({ error: "internal" });
 }

@@ -52,9 +52,13 @@ router.get("/show-list", async (req, res, next) => {
 });
 
 // GET /api/playlists/pirate-day
-// Restituisce la playlist PIRATE_DAY attualmente attiva (endsAt > now).
-// Se ce ne sono più, prende la più recente (startsAt desc). Se nessuna
-// attiva, restituisce 404.
+// Restituisce la playlist PIRATE_DAY attualmente attiva.
+//
+// La finestra "in onda" è [startsAt, endsAt]: prima si filtrava SOLO su
+// `endsAt > now`, quindi un'edizione futura (già pubblicata dal cron ma
+// non ancora "in onda") veniva servita in anticipo (finding B-17).
+//
+// `startsAt` null = edizione senza inizio (valida subito).
 router.get("/pirate-day", async (req, res, next) => {
   try {
     const now = new Date();
@@ -62,6 +66,7 @@ router.get("/pirate-day", async (req, res, next) => {
       where: {
         kind: "PIRATE_DAY",
         endsAt: { gt: now },
+        OR: [{ startsAt: null }, { startsAt: { lte: now } }],
       },
       include: {
         items: {

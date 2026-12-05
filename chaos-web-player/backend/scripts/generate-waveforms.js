@@ -21,10 +21,10 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { PrismaClient } from "../generated/prisma/client.ts";
-import { PrismaMariaDb } from "@prisma/adapter-mariadb";
 import { loadEnv, optionalEnv, timestamp, ensureInside } from "./_shared.mjs";
+import { makePrisma } from "./lib/prisma.mjs";
 import { computeWaveform, serializeWaveform } from "./lib/waveform.mjs";
+import { writeFileAtomic, fileUsable } from "./lib/atomicFile.mjs";
 import { waveformFileFor, waveformsDir } from "../src/lib/waveformStore.js";
 
 loadEnv();
@@ -37,17 +37,6 @@ const TIMEOUT_MS = Math.max(
   parseInt(optionalEnv("WAVEFORM_TIMEOUT_MS", "60000"), 10) || 60000,
 );
 const FORCE = process.argv.includes("--force");
-
-function makePrisma() {
-  const adapter = new PrismaMariaDb({
-    host: process.env.DB_HOST ?? "127.0.0.1",
-    port: parseInt(process.env.DB_PORT ?? "3306", 10),
-    user: process.env.DB_USER ?? "chaos_app",
-    password: process.env.DB_PASSWORD ?? "devpass",
-    database: process.env.DB_NAME ?? "chaos_radio",
-  });
-  return new PrismaClient({ adapter, log: ["warn", "error"] });
-}
 
 /** Applica un timeout a una promise. */
 function withTimeout(promise, ms, label) {
@@ -78,7 +67,7 @@ async function main() {
 
     const pending = FORCE
       ? tracks
-      : tracks.filter((t) => !fs.existsSync(waveformFileFor(t.id)));
+      : tracks.filter((t) => !fileUsable(waveformFileFor(t.id)));
 
     if (pending.length === 0) {
       console.log("[waveforms] nessun brano da elaborare");
@@ -108,7 +97,7 @@ async function main() {
         const ms = Date.now() - t0;
 
         const out = waveformFileFor(track.id);
-        fs.writeFileSync(out, serializeWaveform(peaks), "utf8");
+        writeFileAtomic(out, serializeWaveform(peaks));
 
         ok++;
         console.log(

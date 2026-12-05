@@ -134,7 +134,23 @@ jobs:
           curl -f https://radio.chaosroom.online/api/health || exit 1
 
       - name: Verifica versione in esecuzione
+        env:
+          # `/api/debug` è PROTETTO (decisione D3 del piano di debug
+          # pre-lancio): senza chiave risponde 404. La chiave sta nei
+          # secrets del repository, non nel repo.
+          DEBUG_KEY: ${{ secrets.DEBUG_KEY }}
         run: |
           # git.sha = commit effettivamente in esecuzione: se non coincide
           # con quello appena pushato, il backend non è stato ricaricato.
-          curl -s https://radio.chaosroom.online/api/debug
+          if [ -z "$DEBUG_KEY" ]; then
+            echo "::error::DEBUG_KEY non configurato nei secrets: la verifica di /api/debug non può girare"
+            exit 1
+          fi
+          body=$(curl -s -H "X-Debug-Key: $DEBUG_KEY" https://radio.chaosroom.online/api/debug)
+          echo "$body"
+          sha=$(echo "$body" | sed -n 's/.*"sha":"\([^"]*\)".*/\1/p')
+          if [ -z "$sha" ]; then
+            echo "::error::/api/debug non ha restituito git.sha"
+            exit 1
+          fi
+          echo "sha in esecuzione: $sha"

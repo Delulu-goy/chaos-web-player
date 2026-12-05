@@ -5,6 +5,10 @@ import { create } from "zustand";
 import { api, ApiError, AUTH_EXPIRED_EVENT } from "../lib/api";
 import { stopPlayback } from "../audio/useAudioEngine";
 import { toast } from "./toastStore";
+import { usePlayerStore } from "./playerStore";
+import { useNotificationsStore } from "./notificationsStore";
+import { useFavoritesStore } from "./favoritesStore";
+import { useLibraryStore } from "./libraryStore";
 import type { AuthResponse, User } from "../types/api";
 
 interface AuthState {
@@ -42,6 +46,10 @@ if (typeof window !== "undefined" && !(window as { __chaosAuthExpiredBound?: boo
       // Logout silenzioso (non serve un altro POST /auth/logout: il cookie è già
       // morto lato server se il 401 è tornato). Pulisci comunque lo store.
       useAuthStore.setState({ user: null, error: null });
+      // Anche qui i dati del vecchio utente devono sparire: la sessione
+      // scaduta lascia comunque il dispositivo in uno stato "loggato"
+      // (F-06, F-09).
+      resetUserData();
       toast.info("Sessione scaduta. Effettua di nuovo l'accesso.");
     }
   });
@@ -139,9 +147,49 @@ export const useAuthStore = create<AuthState>((set) => ({
       // ignora: stiamo facendo logout, qualunque errore va ignorato
     } finally {
       set({ user: null, error: null });
+      resetUserData();
       toast.info("Disconnesso.");
     }
   },
 
   clearError: () => set({ error: null }),
 }));
+
+/**
+ * Azzera tutti i dati che appartengono all'utente precedente.
+ *
+ * Senza questo, dopo un logout:
+ *  - le NOTIFICHE dell'utente precedente restavano visibili (conteggio
+ *    non lette e storico): finding F-06;
+ *  - la CODA del player restava in localStorage (la persistenza è
+ *    throttled a 3 s: il flush automatico scriveva la coda vecchia
+ *    DOPO il logout): finding F-09. Su un dispositivo condiviso il
+ *    brano dell'utente precedente restava in chiaro.
+ *
+ * `clearStorage()` sul player è necessario oltre a `reset()`: la
+ * persistenza è throttled, quindi il valore vuoto verrebbe scritto solo
+ * 3 s dopo — nel frattempo la coda vecchia è ancora sul disco.
+ */
+function resetUserData() {
+  try {
+    usePlayerStore.getState().reset();
+    usePlayerStore.persist.clearStorage();
+  } catch {
+    /* il player può non essere ancora inizializzato */
+  }
+  try {
+    useNotificationsStore.getState().reset();
+  } catch {
+    /* idem */
+  }
+  try {
+    useFavoritesStore.getState().reset();
+  } catch {
+    /* idem */
+  }
+  try {
+    useLibraryStore.getState().reset();
+  } catch {
+    /* idem */
+  }
+}

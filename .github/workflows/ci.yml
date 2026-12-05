@@ -1,0 +1,132 @@
+# GitHub Actions — Gate di qualità (pre-deploy)
+#
+# Questi gate sono quello che il piano di debug pre-lancio chiede in
+# F12.2: un deploy NON può passare se il lint, il type-check o un test
+# falliscono.
+#
+# Il workflow `deploy.yml` fa il deploy: quello che segue deve essere
+# verde PRIMA (è un `needs:` di quel workflow).
+#
+# Cosa viene eseguito:
+#   - lint del frontend (oxlint, i warning falliscono il run);
+#   - type-check del frontend (tsc -b);
+#   - test unitari del backend (node --test, senza DB);
+#   - test di integrazione del backend (node --test, MySQL vero);
+#   - parità schema↔DB sul DB di test;
+#   - test del frontend (vitest).
+#
+# Il DB di MySQL è un service container: i test di integrazione usano un
+# database DEDICATO (`chaos_radio_test`), creato e popolato dalle
+# migration del repo.
+
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (test + parità schema)
+    runs-on: ubuntu-latest
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: rootpass
+          MYSQL_DATABASE: chaos_radio
+          MYSQL_USER: chaos_app
+          MYSQL_PASSWORD: devpass
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -prootpass"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+      DB_USER: chaos_app
+      DB_PASSWORD: devpass
+      DB_NAME: chaos_radio
+      # Secret di test: non serve che sia forte, serve che sia valido
+      # (>= 32 char, vedi src/lib/jwt.js).
+      JWT_SECRET: ci-secret-di-test-non-usare-in-produzione-0123456789abcdef
+      ADMIN_EMAILS: admin@test.chaos
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: chaos-web-player/backend/package-lock.json
+
+      - name: Install backend deps
+        working-directory: chaos-web-player/backend
+        run: npm ci
+
+      - name: Prepara il database di test
+        working-directory: chaos-web-player/backend
+        run: npm run test:setup
+
+      - name: Test unitari
+        working-directory: chaos-web-player/backend
+        run: npm run test:unit
+
+      - name: Test di integrazione
+        working-directory: chaos-web-player/backend
+        run: npm run test:integration
+
+      - name: Parità schema ↔ DB
+        working-directory: chaos-web-player/backend
+        env:
+          DB_NAME: chaos_radio_test
+        run: npm run schema:check
+
+  frontend:
+    name: Frontend (lint + type-check + test)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: chaos-web-player/frontend/package-lock.json
+
+      - name: Install frontend deps
+        working-directory: chaos-web-player/frontend
+        run: npm ci
+
+      - name: Lint
+        working-directory: chaos-web-player/frontend
+        # Gli ERROR falliscono il run. I warning restano visibili ma non
+        # bloccano: al momento sono 8, tutti preesistenti e tutti nel
+        # motore audio (`useAudioEngine.ts`) e in `PlayerPage.tsx`, dove
+        # toccarli a cieco rischierebbe di rompere la riproduzione
+        # (finding F-02/F-07 ancora aperti). Vedi docs/debug/bugs.md.
+        run: npm run lint
+
+      - name: Type-check
+        working-directory: chaos-web-player/frontend
+        run: npx tsc -b
+
+      - name: Test
+        working-directory: chaos-web-player/frontend
+        run: npm run test

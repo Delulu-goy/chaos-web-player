@@ -11,6 +11,7 @@
 //   writeCover(meta, audioPath, coversDir, logger) → path cover o null
 //   scanOne(filePath, opts)                        → dati per l'upsert | null
 //   upsertTrack(prisma, data)                      → riga `tracks`
+//   walkMp3Tree(root, logger)                      → { files, failedDirs }
 //   walkMp3(root, logger)                          → lista di file .mp3
 //   scanDirectory(prisma, opts)                    → { upserted, skipped, files }
 
@@ -217,6 +218,7 @@ export function makeLogger(prefix = "scan") {
   return {
     log: (msg) => console.log(`[${prefix}] ${msg}`),
     warn: (msg) => console.warn(`[${prefix}] ${msg}`),
+    error: (msg) => console.error(`[${prefix}] ${msg}`),
   };
 }
 
@@ -324,9 +326,21 @@ export async function upsertTrack(prisma, data) {
 
 /**
  * Trova ricorsivamente tutti i file *.mp3 dentro root, evitando symlink loop.
+ *
+ * Restituisce ANCHE le cartelle che non è riuscita a leggere: è il dato
+ * che permette a `scan.js` di NON cancellare i brani di una cartella
+ * illeggibile (finding B-19). Prima l'errore di `readdir` veniva solo
+ * loggato: la lista risultava incompleta e i brani di quella cartella
+ * sembravano "orfani" → il cron li cancellava dal DB (con cascade su
+ * preferiti e playlist_items).
+ *
+ * @param {string} root
+ * @param {object} [logger]
+ * @returns {{files: string[], failedDirs: string[]}}
  */
-export function walkMp3(root, logger = DEFAULT_LOGGER) {
+export function walkMp3Tree(root, logger = DEFAULT_LOGGER) {
   const results = [];
+  const failedDirs = [];
   const seen = new Set();
 
   function visit(dir) {
@@ -335,6 +349,7 @@ export function walkMp3(root, logger = DEFAULT_LOGGER) {
       entries = fs.readdirSync(dir, { withFileTypes: true });
     } catch (err) {
       logger.warn(`⚠ non riesco a leggere ${dir}: ${err.message}`);
+      failedDirs.push(dir);
       return;
     }
     for (const entry of entries) {
@@ -362,7 +377,21 @@ export function walkMp3(root, logger = DEFAULT_LOGGER) {
   }
 
   visit(root);
-  return results;
+  return { files: results, failedDirs };
+}
+
+/**
+ * Come `walkMp3Tree` ma restituisce solo la lista dei file.
+ *
+ * Va usata solo dove NON serve distinguere "file assente" da "cartella
+ * illeggibile" (es. `pirate-day.js`, che non cancella nulla).
+ *
+ * @param {string} root
+ * @param {object} [logger]
+ * @returns {string[]}
+ */
+export function walkMp3(root, logger = DEFAULT_LOGGER) {
+  return walkMp3Tree(root, logger).files;
 }
 
 /**

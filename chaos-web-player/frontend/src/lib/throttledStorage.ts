@@ -44,7 +44,11 @@ export function createThrottledStorage(
   storage: Storage,
   delayMs: number,
 ): StateStorage & { flush: () => void } {
-  let timer: number | null = null;
+  // `ReturnType<typeof setTimeout>` invece di `number`: nei file che
+  // importano i tipi di Node (i test) il timer è un `Timeout`, non un
+  // numero. Il tipo esplicito evita errori di compilazione nei due
+  // ambienti.
+  let timer: ReturnType<typeof setTimeout> | null = null;
   let pending: { name: string; value: string } | null = null;
 
   const flush = () => {

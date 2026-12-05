@@ -112,7 +112,7 @@ interface PlayerState {
 
 export const usePlayerStore = create<PlayerState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       currentTrack: null,
       queue: [],
       queueIndex: -1,
@@ -134,6 +134,7 @@ export const usePlayerStore = create<PlayerState>()(
             queue: [],
             queueIndex: -1,
             queueSource: source,
+            isPlaying: false,
             isShuffled: false,
             shuffleBaseOrder: null,
             shuffleHistory: [],
@@ -147,7 +148,20 @@ export const usePlayerStore = create<PlayerState>()(
           currentTrack: tracks[idx],
           queueSource: source,
           progress: 0,
-          isPlaying: true,
+          // `isPlaying` NON viene acceso (finding F-01).
+          //
+          // `setQueue` viene chiamata dalla riconciliazione della libreria
+          // (sessione nuova, brano sparito, edizione scaduta): NON è
+          // sempre una richiesta esplicita dell'utente di ascoltare.
+          // Prima metteva `isPlaying: true`, quindi al login il motore
+          // audio chiamava `play()` senza interazione: il browser lo
+          // bloccava (autoplay policy) e l'app mostrava "Autoplay bloccato
+          // dal browser" senza mai partire.
+          //
+          // Ora lo stato di riproduzione resta com'è: se l'utente stava
+          // ascoltando, la coda nuova continua a suonare; se era in pausa
+          // (o è una sessione nuova), resta in pausa e l'utente preme play.
+          isPlaying: get().isPlaying,
           // Coda nuova → lo shuffle precedente non vale più.
           isShuffled: false,
           shuffleBaseOrder: null,

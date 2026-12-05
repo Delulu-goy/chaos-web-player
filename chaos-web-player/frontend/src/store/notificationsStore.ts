@@ -17,6 +17,14 @@ const PAGE_SIZE = 20;
 interface NotificationsState {
   items: NotificationItem[];
   total: number;
+  /**
+   * Pagina PIÙ ALTA caricata (0 = solo la prima).
+   *
+   * Non è "la pagina del server": il polling ricarica la pagina 0 ma non
+   * deve azzerare il puntatore, altrimenti "CARICA ALTRE" ricaricherebbe
+   * la pagina 1 già in lista → righe e chiavi React duplicate (finding
+   * F-03).
+   */
   page: number;
   limit: number;
   hasMore: boolean;
@@ -30,6 +38,8 @@ interface NotificationsState {
   loadMore: () => Promise<void>;
   /** Marca come lette tutte le notifiche visibili. */
   markAllRead: () => Promise<void>;
+  /** Svuota tutto (logout). */
+  reset: () => void;
 }
 
 export const useNotificationsStore = create<NotificationsState>((set, get) => ({
@@ -51,18 +61,39 @@ export const useNotificationsStore = create<NotificationsState>((set, get) => ({
         `/notifications?page=${page}&limit=${PAGE_SIZE}`,
       );
       set((state) => {
-        // Refresh della prima pagina (polling): se l'utente ha già
-        // caricato pagine successive, si aggiorna solo la prima e si
-        // conserva il resto (niente salti di scroll).
-        const items = append
-          ? [...state.items, ...res.items]
-          : state.items.length > res.items.length
-            ? [...res.items, ...state.items.slice(res.items.length)]
-            : res.items;
+        if (append) {
+          // Pagina successiva: si concatena, senza duplicati (F-03).
+          const seen = new Set(state.items.map((i) => i.id));
+          const fresh = res.items.filter((i) => !seen.has(i.id));
+          const items = [...state.items, ...fresh];
+          return {
+            items,
+            total: res.total,
+            page: Math.max(state.page, res.page),
+            limit: res.limit,
+            hasMore: items.length < res.total,
+            unreadCount: res.unreadCount,
+            isLoading: false,
+            error: null,
+          };
+        }
+
+        // Refresh della prima pagina (polling): la prima pagina è più
+        // fresca, le pagine già caricate restano (niente salti di scroll).
+        //
+        // Il merge è per ID, non per posizione: se è arrivata una notifica
+        // nuova, la pagina 0 slitta di uno e tagliare per indice
+        // ("slice") lascerebbe un buco e raddoppierebbe un id.
+        const freshIds = new Set(res.items.map((i) => i.id));
+        const older = state.items.filter((i) => !freshIds.has(i.id));
+        const items = [...res.items, ...older];
+
         return {
           items,
           total: res.total,
-          page: res.page,
+          // La pagina più alta caricata NON si azzera: è il puntatore
+          // che "CARICA ALTRE" usa (F-03).
+          page: state.page,
           limit: res.limit,
           hasMore: items.length < res.total,
           unreadCount: res.unreadCount,
@@ -89,4 +120,16 @@ export const useNotificationsStore = create<NotificationsState>((set, get) => ({
       // "letto" si riallinea al prossimo fetch.
     }
   },
+
+  reset: () =>
+    set({
+      items: [],
+      total: 0,
+      page: 0,
+      limit: PAGE_SIZE,
+      hasMore: false,
+      unreadCount: 0,
+      isLoading: false,
+      error: null,
+    }),
 }));
