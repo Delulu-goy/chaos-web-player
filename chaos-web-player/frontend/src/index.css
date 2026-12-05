@@ -182,6 +182,14 @@
     animation: cover-fade-in 300ms ease-out;
   }
 
+  /* Trascinamento del carousel (swipe): durante il gesto la copertina
+     segue il dito, SENZA transizione — con i 450ms di `.cover-layer` le
+     copertine inseguirebbero il puntatore con troppo ritardo. Al
+     rilascio la transizione torna e il rail prosegue da dove era. */
+  .cover-drag-active .cover-layer {
+    transition: none;
+  }
+
   /* Popup "about": comparsa in dissolvenza, stessa struttura della
      cover-fade-in (il keyframe dichiara solo il valore iniziale). */
   .about-fade-in {

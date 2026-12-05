@@ -82,6 +82,37 @@ La waveform mostrata è **quella reale del brano**: 300 picchi calcolati lato se
 
 Il numero di barre si adatta alla larghezza reale del contenitore (`ResizeObserver`): 320 px → 53 barre, 375 px → 62, 768 px → 128, 1200 px → 200, sempre ~4 px di spessore. I brani senza waveform (non ancora calcolata) usano le barre decorative di fallback.
 
+### Carousel delle copertine
+
+Lo stack delle copertine (`components/CoverCarousel.tsx`) è in stile
+"album view" di iTunes per Mac: la copertina del brano in ascolto al centro,
+quelle dei vicini ai lati. Il brano cambia in tre modi:
+
+- **click** su una copertina laterale → salta a quel brano;
+- **trascinamento (swipe)** a destra o a sinistra → brano precedente o
+  successivo (mouse, touch e penna);
+- cambio di brano dal player o dalla coda → lo stack scorre da solo.
+
+Il trascinamento sposta il **rail** (l'asse delle 3 copertine) di una
+frazione di slot, la stessa unità di misura dello scorrimento automatico:
+la copertina segue il dito e i due spostamenti si compongono. Il gesto
+diventa uno swipe oltre 0.35 slot (≈ 18% della larghezza del contenitore)
+o con un "flick" (velocità > 0.5 px/ms); sotto la soglia il rail torna al
+centro. La selezione passa da `onSelect` (come il click), quindi lo
+scorrimento finale lo fa il meccanismo già esistente: un solo strumento per
+lo stesso effetto, e lo stack non ricompatta da capo.
+
+Dettagli implementativi:
+
+- i listener del gesto sono su `window` e NON c'è pointer capture: un tap
+  sulle copertine laterali deve ancora arrivare al bottone, e il click che
+  segue un trascinamento viene soppresso esplicitamente;
+- `touch-pan-y` sul contenitore: la pagina scorre in verticale, il pan
+  orizzontale resta al carousel; un gesto verticale non seleziona nulla;
+- durante il trascinamento la transizione CSS delle copertine è
+  disattivata (`.cover-drag-active`): con i 450 ms dello scorrimento le
+  copertine inseguirebbero il dito con troppo ritardo.
+
 ### Lock screen / Media Session
 
 Su schermo bloccato la MediaSession **è** l'interfaccia: se l'elemento audio viene resettato, il browser stacca la sessione e i controlli spariscono fino a quando il brano non riparte. Per questo:
