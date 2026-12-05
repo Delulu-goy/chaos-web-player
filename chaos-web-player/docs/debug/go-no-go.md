@@ -8,7 +8,7 @@
 
 | # | Criterio | Come si verifica | Stato |
 |---|---|---|---|
-| 1 | Il CI è verde (lint, type-check, test, parità schema) | `ci.yml` verde sull'ultimo commit | ✅ da fare girare |
+| 1 | Il CI è verde (lint, type-check, test, parità schema) | `ci.yml` verde sull'ultimo commit | ✅ verde (run `43925b5`) |
 | 2 | Lo schema del DB di **produzione** è in parità con `schema.prisma` | `npm run schema:check` sul DB di produzione | ⬜ da eseguire in F6.2 |
 | 3 | Le 7 foreign key esistono in produzione | output di `schema:check` (nessuna "FK MANCANTE") | ⬜ F6.2 |
 | 4 | Il bundle committato è allineato ai sorgenti | `npm run build` → `git diff --quiet -- dist/` | ⬜ dopo il rebuild |

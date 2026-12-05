@@ -318,6 +318,7 @@ Queste sono state tutte risolte e documentate per evitare di rifare gli stessi e
 - **TypeScript a runtime**: Node esegue i `.ts` del client Prisma con il **type-stripping nativo** (`--experimental-strip-types`, default da Node ≥ 22.18). `tsx` non è più una dipendenza.
 - **Secrets**: in dev stanno in `.env` (gitignored). In produzione l'app li prende dal **pannello cPanel**; i **cron** li prendono da `backend/.env` (che non è committato). Le due copie vanno tenute allineate.
 - **Il DB di sviluppo (WSL) ha `caching_sha2_password` sostituito con `mysql_native_password`** per compatibilità con il driver MariaDB.
+  **Regola valida per QUALSIASI ambiente nuovo** (CI, un server nuovo): il driver MariaDB non supporta `caching_sha2_password` e la connessione fallisce con `ER_CANNOT_RETRIEVE_RSA_KEY` senza dire nulla del plugin. Gli utenti MySQL vanno creati con `IDENTIFIED WITH mysql_native_password`.
 - **`dotenv` è in `dependencies` ma non viene importato dal backend**: restarebbe per il solo `prisma7.config.ts` e per gli script CLI. **MAI** usare `import "dotenv/config"` in `src/` su cPanel shared (vedi trappola 2).
 
 ## Riferimenti
