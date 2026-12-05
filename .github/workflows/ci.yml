@@ -85,11 +85,19 @@ jobs:
         # (password di servizio, solo nel runner) per creare il database
         # e passare i permessi a `chaos_app`, che poi applica le
         # migration come negli ambienti locali.
+        #
+        # `ALTER USER ... IDENTIFIED WITH mysql_native_password`: l'image
+        # MySQL 8 usa di default `caching_sha2_password`, che il driver
+        # MariaDB (quello del backend e dei test) NON supporta — la
+        # connessione morirebbe con "Authentication plugin
+        # 'caching_sha2_password' cannot be loaded". È lo stesso
+        # allineamento del setup locale e di produzione.
         run: |
           mysql -h 127.0.0.1 -P 3306 -uroot -prootpass <<'SQL'
           CREATE DATABASE IF NOT EXISTS chaos_radio_test
             CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
           GRANT ALL PRIVILEGES ON chaos_radio_test.* TO 'chaos_app'@'%';
+          ALTER USER 'chaos_app'@'%' IDENTIFIED WITH mysql_native_password BY 'devpass';
           FLUSH PRIVILEGES;
           SQL
 
