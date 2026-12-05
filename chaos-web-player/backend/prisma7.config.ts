@@ -10,12 +10,38 @@ import { databaseUrl } from "./src/lib/dbConfig.js";
 // `DATABASE_URL`: su un server configurato con `DB_*` (come in
 // produzione) il CLI Prisma non risolveva il datasource e
 // `prisma migrate deploy` falliva (finding D-04).
+//
+// Attenzione: questo file NON deve mai far fallire il caricamento.
+// `prisma generate` non ha bisogno del database (genera il client da
+// `schema.prisma`) e gira anche su runner CI, dove non c'è nessuna
+// configurazione DB: se `databaseUrl()` sollevasse, il comando
+// fallirebbe per un motivo che non c'entra con quello che sta facendo.
+// Per questo, in assenza di configurazione si usa un placeholder
+// (l'originale faceva lo stesso) e si avvisa: i comandi che contattano
+// davvero il database (`migrate deploy`) falliranno con un errore di
+// connessione, che è comunque più chiaro di un config non caricabile.
+//
+// La verifica reale della parità schema↔DB è
+// `npm run schema:check` (backend/scripts/check-schema-parity.mjs).
+function resolveDatasourceUrl(): string {
+  try {
+    return databaseUrl();
+  } catch (err) {
+    console.warn(
+      "[prisma7.config] nessuna configurazione DB trovata: uso un placeholder. " +
+        "I comandi che contattano il database falliranno. " +
+        "Imposta DB_* (o DATABASE_URL) per usarli davvero.",
+    );
+    return "mysql://user:password@localhost:3306/chaos_radio";
+  }
+}
+
 export default defineConfig({
   schema: "prisma/schema.prisma",
   migrations: {
     path: "prisma/migrations",
   },
   datasource: {
-    url: databaseUrl(),
+    url: resolveDatasourceUrl(),
   },
 });

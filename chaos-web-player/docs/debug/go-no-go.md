@@ -13,7 +13,7 @@
 | 3 | Le 7 foreign key esistono in produzione | output di `schema:check` (nessuna "FK MANCANTE") | ⬜ F6.2 |
 | 4 | Il bundle committato è allineato ai sorgenti | `npm run build` → `git diff --quiet -- dist/` | ⬜ dopo il rebuild |
 | 5 | `/api/debug` risponde 404 senza chiave e 200 con chiave | `curl` da due posti | ✅ coperto dai test |
-| 6 | `DEBUG_KEY` è configurata in produzione | `/api/debug` risponde 200 con la chiave | ⬜ da configurare |
+| 6 | `DEBUG_KEY` è configurata in produzione | `/api/debug` risponde 200 con la chiave | ⬜ **da fare**: nel `.env` dell'application root (non nel pannello) e nei secret del repository (`DEBUG_KEY`) |
 | 7 | `ADMIN_EMAILS` è configurata in produzione | `POST /api/notifications` con l'admin → 201 | ⬜ da verificare |
 | 8 | `PIRATE_DAY_DIR` e `AVATARS_DIR` sono **assoluti** e coincidono fra app e script | `cat .env` sul server + un giro di scan | ⬜ da verificare |
 | 9 | Il dry-run in produzione è passato (F10) | esito del dry-run documentato | ⬜ non eseguito |

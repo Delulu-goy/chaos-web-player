@@ -78,6 +78,21 @@ jobs:
         working-directory: chaos-web-player/backend
         run: npm ci
 
+      - name: Crea il database di test
+        # L'image MySQL dà a `chaos_app` i permessi SOLO su
+        # `chaos_radio`: creare `chaos_radio_test` e farci le migration
+        # richiede un utente con diritti più larghi. Qui si usa `root`
+        # (password di servizio, solo nel runner) per creare il database
+        # e passare i permessi a `chaos_app`, che poi applica le
+        # migration come negli ambienti locali.
+        run: |
+          mysql -h 127.0.0.1 -P 3306 -uroot -prootpass <<'SQL'
+          CREATE DATABASE IF NOT EXISTS chaos_radio_test
+            CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+          GRANT ALL PRIVILEGES ON chaos_radio_test.* TO 'chaos_app'@'%';
+          FLUSH PRIVILEGES;
+          SQL
+
       - name: Prepara il database di test
         working-directory: chaos-web-player/backend
         run: npm run test:setup

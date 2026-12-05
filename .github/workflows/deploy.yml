@@ -89,18 +89,51 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     steps:
+      - name: I secret SSH sono configurati?
+        # Il deploy PRINCIPALE è la pipeline di cPanel Git Version Control
+        # ("Update from Remote"): questo workflow è l'ALTERNATIVA.
+        #
+        # Se i secret SSH non sono configurati, il job non può fare
+        # nulla: prima falliva rosso a ogni push (al passo "Setup SSH
+        # key"), il che rendeva il badge della pipeline rosso in
+        # permanenza e nascondeva i fallimenti veri. Ora viene saltato
+        # con un avviso esplicito.
+        id: check
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+        run: |
+          missing=""
+          [ -n "$SSH_HOST" ] || missing="$missing SSH_HOST"
+          [ -n "$SSH_USER" ] || missing="$missing SSH_USER"
+          [ -n "$SSH_PORT" ] || missing="$missing SSH_PORT"
+          [ -n "$SSH_KEY" ] || missing="$missing SSH_KEY"
+          [ -n "$DEPLOY_PATH" ] || missing="$missing DEPLOY_PATH"
+          if [ -n "$missing" ]; then
+            echo "::notice::Secret mancanti:$missing — deploy via GitHub Actions saltato. Il deploy principale è la pipeline cPanel (Update from Remote)."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Download artifacts
+        if: steps.check.outputs.configured == 'true'
         uses: actions/download-artifact@v4
         with:
           name: dist
           path: dist/
 
       - name: Setup SSH key
+        if: steps.check.outputs.configured == 'true'
         uses: webfactory/ssh-agent@v0.9.0
         with:
           ssh-private-key: ${{ secrets.SSH_KEY }}
 
       - name: Deploy to Stellar
+        if: steps.check.outputs.configured == 'true'
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
@@ -129,11 +162,13 @@ jobs:
           EOF
 
       - name: Health check
+        if: steps.check.outputs.configured == 'true'
         run: |
           sleep 8
           curl -f https://radio.chaosroom.online/api/health || exit 1
 
       - name: Verifica versione in esecuzione
+        if: steps.check.outputs.configured == 'true'
         env:
           # `/api/debug` è PROTETTO (decisione D3 del piano di debug
           # pre-lancio): senza chiave risponde 404. La chiave sta nei
